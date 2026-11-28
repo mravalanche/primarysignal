@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import cast
 
 from scripts.compare_corpus import development_articles
-from scripts.evaluate_corpus import Article, Predictions, load_corpus
+from scripts.evaluate_corpus import Article, Predictions, load_corpus, unique_json_keys
 
 SYSTEM = (
     "Group cyber-security reporting by the exact underlying event, disclosure, or development. "
@@ -51,15 +51,8 @@ def build_request(model: str, articles: list[Article]) -> dict[str, object]:
     }
 
 
-def unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    values = dict(pairs)
-    if len(values) != len(pairs):
-        raise ValueError("Ollama returned a duplicate JSON key")
-    return values
-
-
 def parse_predictions(corpus_id: str, ids: set[str], raw: str) -> Predictions:
-    reply: object = json.loads(raw, object_pairs_hook=unique_keys)
+    reply: object = json.loads(raw, object_pairs_hook=unique_json_keys)
     if not isinstance(reply, dict):
         raise ValueError("Ollama reply must be a JSON object")
     response = cast("dict[str, object]", reply)
@@ -68,7 +61,7 @@ def parse_predictions(corpus_id: str, ids: set[str], raw: str) -> Predictions:
     raw_clusters = response.get("response")
     if not isinstance(raw_clusters, str):
         raise ValueError("Ollama response content must be a JSON string")
-    clusters: object = json.loads(raw_clusters, object_pairs_hook=unique_keys)
+    clusters: object = json.loads(raw_clusters, object_pairs_hook=unique_json_keys)
     if not isinstance(clusters, dict) or clusters.keys() != ids:
         raise ValueError("Ollama must assign exactly the development articles")
     assignments = cast("dict[str, object]", clusters)

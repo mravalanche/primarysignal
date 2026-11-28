@@ -12,7 +12,14 @@ from hashlib import sha256
 from pathlib import Path
 from typing import TypedDict
 
-from scripts.evaluate_corpus import Article, Corpus, Metrics, Predictions, evaluate
+from scripts.evaluate_corpus import (
+    Article,
+    Corpus,
+    Metrics,
+    Predictions,
+    decode_predictions,
+    evaluate,
+)
 
 try:
     import resource
@@ -144,7 +151,7 @@ def main() -> None:
         ]
         for name, path in candidates:
             data = path.read_bytes()
-            predictions = Predictions.model_validate_json(data)
+            predictions = decode_predictions(data)
             runs.append(
                 score_run(
                     corpus,

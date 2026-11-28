@@ -238,6 +238,17 @@ class Predictions(StrictModel):
     assignments: dict[str, str]
 
 
+def unique_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise ValueError("predictions contain a duplicate JSON key")
+    return values
+
+
+def decode_predictions(data: bytes) -> Predictions:
+    return Predictions.model_validate(json.loads(data, object_pairs_hook=unique_json_keys))
+
+
 class FalseJoin(TypedDict):
     articles: list[str]
     explicit_non_merge: bool
@@ -312,7 +323,7 @@ def main() -> None:
     parser.add_argument("predictions", type=Path)
     args = parser.parse_args()
     corpus = load_corpus(args.corpus)
-    predictions = Predictions.model_validate_json(args.predictions.read_text(encoding="utf-8"))
+    predictions = decode_predictions(args.predictions.read_bytes())
     print(json.dumps(evaluate(corpus, predictions), indent=2))
 
 

@@ -126,6 +126,28 @@ def test_compare_rejects_predictions_that_include_blind_articles(
     assert "assign each development article exactly once" in capsys.readouterr().err
 
 
+def test_compare_rejects_duplicate_article_keys(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    corpus = load_corpus(SYNTHETIC_CORPUS)
+    candidate = tmp_path / "duplicate.json"
+    candidate.write_text(
+        '{"schema_version":1,"corpus_id":'
+        + json.dumps(corpus.corpus_id)
+        + ',"assignments":{"a1":"1","a1":"2","a2":"2","a3":"3","a4":"4"}}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["compare_corpus", str(SYNTHETIC_CORPUS), "--candidate", f"bad={candidate}"]
+    )
+
+    with pytest.raises(SystemExit) as error:
+        main()
+
+    assert error.value.code == 2
+    assert "duplicate JSON key" in capsys.readouterr().err
+
+
 def test_public_pilot_requires_frozen_development_only_selection() -> None:
     corpus = load_corpus(SYNTHETIC_CORPUS)
     data = corpus.model_dump(mode="json")
