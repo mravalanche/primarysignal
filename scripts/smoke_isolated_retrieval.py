@@ -12,6 +12,7 @@ from pathlib import Path
 from time import monotonic, sleep
 from typing import Any, cast
 
+from primary_signal.retrieval.protocol import ARTICLE_FETCH_CAPABILITY, FEED_FETCH_CAPABILITY
 from scripts import smoke_publication as publication
 from scripts.isolated_retrieval_fixture import (
     ALIASES,
@@ -171,6 +172,48 @@ try:
 except urllib.error.HTTPError as error:
     result={'status':error.code,'error':json.loads(error.read(16384)).get('error')}
 print(json.dumps(result))
+"""
+
+
+PROCESSOR_READINESS_PROBE = r"""
+import json
+import sys
+from time import monotonic, sleep
+
+from sqlalchemy import text
+
+from primary_signal.db import DatabaseSettings, create_database_engine
+from primary_signal.ingestion.feed_handler import FeedFetchError
+from primary_signal.retrieval.client import RetrieverClient
+from primary_signal.retrieval.fixture_rpc import FIXTURE_RPC_ORIGIN
+
+try:
+    expected = json.load(sys.stdin)
+    settings = DatabaseSettings(connect_timeout_seconds=3, statement_timeout_ms=2000)
+    if settings.expected_role != expected['role']:
+        raise ValueError
+    engine = create_database_engine(settings)
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql('SET TRANSACTION READ ONLY')
+            if connection.execute(text('SELECT current_database()')).scalar_one() != expected['database']:
+                raise ValueError
+    finally:
+        engine.dispose()
+
+    deadline = monotonic() + 15
+    with RetrieverClient(FIXTURE_RPC_ORIGIN) as client:
+        while True:
+            try:
+                client.require_ready(expected['capability'])
+                break
+            except FeedFetchError:
+                if monotonic() >= deadline:
+                    raise
+                sleep(.2)
+    print(json.dumps({'ready': True}))
+except Exception:
+    raise SystemExit(1) from None
 """
 
 
@@ -805,21 +848,33 @@ def _namespace(fixture: IsolatedRetrievalFixture, service: str) -> str:
 
 
 def _ready(fixture: IsolatedRetrievalFixture) -> None:
-    # Probe from the independent processor namespace without claiming work.
-    code = "from primary_signal.retrieval.client import RetrieverClient;from time import monotonic,sleep;deadline=monotonic()+15\nwhile True:\n try:\n  with RetrieverClient('http://192.0.2.10:8765') as client:client.require_ready('feeds.fetch');client.require_ready('articles.fetch')\n  break\n except Exception:\n  if monotonic()>=deadline:raise\n  sleep(.2)"
-    _compose(
-        fixture,
-        "run",
-        "--rm",
-        "--no-deps",
-        "-T",
-        "feed_processor",
-        "python",
-        "-c",
-        code,
-        stage="real retriever readiness",
-        timeout=25,
+    stage = "isolated processor dependency readiness"
+    processors = (
+        ("feed_processor", fixture.feed_role, FEED_FETCH_CAPABILITY),
+        ("article_processor", fixture.article_role, ARTICLE_FETCH_CAPABILITY),
     )
+    for service, role, capability in processors:
+        result = _json(
+            _compose(
+                fixture,
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                service,
+                "python",
+                "-c",
+                PROCESSOR_READINESS_PROBE,
+                input_text=json.dumps(
+                    {"database": fixture.database_name, "role": role, "capability": capability}
+                ),
+                stage=stage,
+                timeout=30,
+            ),
+            stage,
+        )
+        if set(result) != {"ready"} or result["ready"] is not True:
+            raise SmokeFailure(stage)
 
 
 def _managed_restart(fixture: IsolatedRetrievalFixture, owner: dict[str, Any]) -> None:
@@ -1680,8 +1735,8 @@ def _exercise(fixture: IsolatedRetrievalFixture, live_counts: dict[str, int] | N
         stage="real retriever startup",
     )
     _wait(fixture, "retriever")
-    _ready(fixture)
     owner = _topology(fixture)
+    _ready(fixture)
     before = _state(fixture)
     _worker(fixture, "feed_processor", owner)
     _pipeline_snapshot(_database(fixture, "snapshot"), complete=False)
