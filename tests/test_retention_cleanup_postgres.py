@@ -2,25 +2,37 @@
 
 import hashlib
 import os
+import secrets
+import shutil
+import subprocess
+import tempfile
 import uuid
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection, create_engine, text
+from scripts.bootstrap_test_database_roles import main as bootstrap_test_roles
+from sqlalchemy import Connection, Engine, create_engine, text
+from sqlalchemy.engine import URL
 from sqlalchemy.exc import DBAPIError
 
 from primary_signal.entrypoints.retention_cleanup import run_batch
 from primary_signal.ingestion.retention_cleanup import clear_expired_extracted_text
+from primary_signal.ingestion.retention_inventory import list_retention_candidates
+from primary_signal.jobs.catalogue import build_default_catalogue
 from primary_signal.publication.decision_writer import PublicationDecisionWriter
 from primary_signal.publication.models import PublicSource, PublicStory, StoryType, Topic
+from primary_signal.publication.postgres_reader import PostgresStoryReader
 from primary_signal.publication.writer import (
     DraftReference,
     OperatorDecision,
     PublicationWriter,
 )
+from primary_signal.sources.control import set_source_enabled
+from primary_signal.sources.scheduling import ScheduleSummary, TransactionalFeedScheduler
 
 
 def _insert_candidate(connection: Connection, *, age_days: int) -> tuple[uuid.UUID, uuid.UUID]:
@@ -356,3 +368,344 @@ def test_cleanup_clears_only_expired_unpublished_text(monkeypatch: pytest.Monkey
         maintenance.dispose()
         writer_engine.dispose()
         decision_engine.dispose()
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    os.getenv("PRIMARY_SIGNAL_RUN_BACKUP_REHEARSAL") != "true",
+    reason="enable the standalone disposable backup rehearsal explicitly",
+)
+def test_encrypted_backup_rehearsal(monkeypatch: pytest.MonkeyPatch) -> None:
+    pg_bin = Path("/usr/lib/postgresql/18/bin")
+    tool_path = "/usr/bin:/bin"
+    gpg = shutil.which("gpg", path=tool_path)
+    gpgconf = shutil.which("gpgconf", path=tool_path)
+    if (
+        not gpg
+        or not gpgconf
+        or not all(
+            (pg_bin / program).is_file()
+            for program in ("initdb", "pg_ctl", "createdb", "pg_dump", "pg_restore")
+        )
+    ):
+        pytest.fail("the backup rehearsal needs PostgreSQL 18 client and server tools and GnuPG")
+
+    for key in os.environ.copy():
+        if key.startswith(("PG", "PRIMARY_SIGNAL_DATABASE_")):
+            monkeypatch.delenv(key)
+
+    owner_role = "backup_owner_test"
+    source_db = "backup_source_test"
+    before_db = "backup_before_test"
+    after_db = "backup_after_test"
+
+    with tempfile.TemporaryDirectory(prefix="ps-backup-", dir="/tmp") as directory:
+        root = Path(directory)
+        data_dir = root / "data"
+        gpg_home = root / "gpg"
+        gpg_home.mkdir(mode=0o700)
+        passfile = root / "pgpass"
+        passfile.touch(mode=0o600)
+        child_env = {
+            "LANG": "C",
+            "LC_ALL": "C",
+            "PATH": tool_path,
+            "PGPASSFILE": str(passfile),
+            "PGCONNECT_TIMEOUT": "5",
+        }
+        passphrase = secrets.token_hex(32).encode("ascii") + b"\n"
+
+        def postgres(program: str, *args: str, data: bytes | None = None) -> bytes:
+            result = subprocess.run(  # noqa: S603 - fixed tools and owned local arguments.
+                [str(pg_bin / program), *args],
+                input=data,
+                capture_output=True,
+                env=child_env,
+                cwd=root,
+                timeout=40,
+                check=False,
+            )
+            assert result.returncode == 0, f"disposable {program} failed"
+            return result.stdout
+
+        def encrypt_or_decrypt(operation: str, data: bytes) -> subprocess.CompletedProcess[bytes]:
+            read_fd, write_fd = os.pipe()
+            try:
+                with os.fdopen(write_fd, "wb") as pipe:
+                    pipe.write(passphrase)
+                return subprocess.run(  # noqa: S603 - fixed tool and owned local arguments.
+                    [
+                        gpg,
+                        "--no-options",
+                        "--homedir",
+                        str(gpg_home),
+                        "--batch",
+                        "--pinentry-mode",
+                        "loopback",
+                        "--passphrase-fd",
+                        str(read_fd),
+                        "--no-symkey-cache",
+                        "--cipher-algo",
+                        "AES256",
+                        "--output",
+                        "-",
+                        operation,
+                    ],
+                    input=data,
+                    capture_output=True,
+                    env=child_env,
+                    cwd=root,
+                    pass_fds=(read_fd,),
+                    timeout=40,
+                    check=False,
+                )
+            finally:
+                os.close(read_fd)
+
+        def database_url(database: str, role: str) -> URL:
+            return URL.create(
+                "postgresql+psycopg",
+                username=role,
+                database=database,
+                query={"host": directory, "passfile": str(passfile), "connect_timeout": "5"},
+            )
+
+        def connect_arguments(database: str) -> tuple[str, ...]:
+            return ("-h", directory, "-U", owner_role, "--dbname", database)
+
+        def backup(database: str, path: Path) -> None:
+            dump = postgres("pg_dump", *connect_arguments(database), "--format=custom")
+            encrypted = encrypt_or_decrypt("--symmetric", dump)
+            assert encrypted.returncode == 0, "encryption of the synthetic archive failed"
+            assert encrypted.stdout and not encrypted.stdout.startswith(b"PGDMP")
+            path.write_bytes(encrypted.stdout)
+
+        def restore(path: Path, database: str) -> None:
+            decrypted = encrypt_or_decrypt("--decrypt", path.read_bytes())
+            if decrypted.returncode != 0:
+                raise RuntimeError("authentication of the synthetic archive failed")
+            postgres(
+                "pg_restore",
+                *connect_arguments(database),
+                "--single-transaction",
+                "--exit-on-error",
+                data=decrypted.stdout,
+            )
+
+        def stop_postgres() -> None:
+            if (data_dir / "postmaster.pid").exists():
+                postgres("pg_ctl", "-D", str(data_dir), "-m", "immediate", "-t", "15", "-w", "stop")
+
+        def stop_gpg_agent() -> None:
+            result = subprocess.run(  # noqa: S603 - fixture-owned agent home.
+                [gpgconf, "--homedir", str(gpg_home), "--kill", "gpg-agent"],
+                capture_output=True,
+                env=child_env,
+                cwd=root,
+                timeout=10,
+                check=False,
+            )
+            assert result.returncode == 0, "disposable GnuPG agent cleanup failed"
+
+        postgres("initdb", "-D", str(data_dir), "-U", owner_role, "-A", "trust", "--encoding=UTF8")
+        with ExitStack() as cleanup:
+            cleanup.callback(stop_gpg_agent)
+            cleanup.callback(stop_postgres)
+            postgres(
+                "pg_ctl",
+                "-D",
+                str(data_dir),
+                "-l",
+                str(root / "postgres.log"),
+                "-o",
+                f"-c listen_addresses='' -c unix_socket_directories={directory}",
+                "-t",
+                "20",
+                "-w",
+                "start",
+            )
+            for database in (source_db, before_db, after_db):
+                postgres(
+                    "createdb",
+                    "-h",
+                    directory,
+                    "-U",
+                    owner_role,
+                    "--maintenance-db",
+                    "postgres",
+                    database,
+                )
+
+            def open_engine(database: str, role: str) -> Engine:
+                engine = create_engine(database_url(database, role), hide_parameters=True)
+                cleanup.callback(engine.dispose)
+                with engine.connect() as connection:
+                    assert connection.execute(
+                        text("SELECT current_database(), current_user, inet_server_addr()")
+                    ).one() == (database, role, None)
+                return engine
+
+            admin_url = database_url(source_db, owner_role).render_as_string(hide_password=False)
+            for key, value in (
+                ("PRIMARY_SIGNAL_TEST_DATABASE_URL", admin_url),
+                ("PRIMARY_SIGNAL_DATABASE_URL", admin_url),
+                ("PRIMARY_SIGNAL_DATABASE_EXPECTED_ROLE", owner_role),
+            ):
+                monkeypatch.setenv(key, value)
+            bootstrap_test_roles()
+            command.upgrade(Config(Path(__file__).resolve().parents[1] / "alembic.ini"), "head")
+            source = open_engine(source_db, owner_role)
+            with source.begin() as connection:
+                old_article, old_version = _insert_candidate(connection, age_days=91)
+                protected_article, protected_version = _insert_candidate(connection, age_days=91)
+                source_id, source_key = connection.execute(
+                    text(
+                        "SELECT s.id, s.source_key FROM primary_signal.sources s "
+                        "JOIN primary_signal.articles a ON a.source_id=s.id WHERE a.id=:id"
+                    ),
+                    {"id": old_article},
+                ).one()
+                feed_url = "https://public.example/synthetic-feed"
+                connection.execute(
+                    text(
+                        "INSERT INTO primary_signal.feeds "
+                        "(id, source_id, name, configured_url, normalized_url, url_hash,"
+                        " url_normalization_version, next_poll_at) "
+                        "VALUES (:id,:source,'Synthetic feed',:url,:url,:hash,1,now())"
+                    ),
+                    {
+                        "id": uuid.uuid7(),
+                        "source": source_id,
+                        "url": feed_url,
+                        "hash": hashlib.sha256(feed_url.encode()).hexdigest(),
+                    },
+                )
+
+            controller = open_engine(source_db, "source_control_test")
+            with controller.begin() as connection:
+                pause = set_source_enabled(
+                    connection, source_key, enabled=False, reason="Synthetic retention rehearsal"
+                )
+                assert pause.changed and pause.event_id is not None
+            scheduler = TransactionalFeedScheduler(
+                open_engine(source_db, "scheduler_test"), build_default_catalogue()
+            )
+            assert scheduler.schedule_due() == ScheduleSummary(0, 0, 0)
+
+            writer = PublicationWriter(
+                open_engine(source_db, "publication_test"), expected_role="publication_test"
+            )
+            decision_writer = PublicationDecisionWriter(
+                open_engine(source_db, "publication_decision_test"),
+                expected_role="publication_decision_test",
+            )
+            story_id, revision_id, fingerprint = _create_draft(
+                writer, protected_article, protected_version
+            )
+            decision = OperatorDecision(actor="test-editor", reason="Synthetic backup rehearsal")
+            decision_writer.publish_reviewed(
+                story_id=story_id,
+                revision_id=revision_id,
+                input_fingerprint=fingerprint,
+                expected_current_revision_id=None,
+                decision=decision,
+            )
+            with source.connect() as connection:
+                slug = connection.execute(
+                    text("SELECT slug FROM primary_signal.stories WHERE id=:id"), {"id": story_id}
+                ).scalar_one()
+            public_reader = PostgresStoryReader(open_engine(source_db, "public_test"))
+            assert public_reader.get_story(slug) is not None
+            decision_writer.suppress(
+                story_id=story_id, expected_current_revision_id=revision_id, decision=decision
+            )
+
+            def evidence(engine: Engine) -> tuple[object, ...]:
+                with engine.connect() as connection:
+                    return (
+                        connection.execute(
+                            text(
+                                "SELECT id, normalized_content_hash FROM primary_signal.content_versions"
+                                " ORDER BY id"
+                            )
+                        ).all(),
+                        connection.execute(
+                            text(
+                                "SELECT id, to_status, actor, input_fingerprint FROM primary_signal.publication_events ORDER BY id"
+                            )
+                        ).all(),
+                        connection.execute(
+                            text(
+                                "SELECT s.enabled, e.id, e.actor FROM primary_signal.sources s "
+                                "JOIN primary_signal.source_state_events e ON e.source_id=s.id"
+                            )
+                        ).one(),
+                        connection.execute(
+                            text(
+                                "SELECT id, current_content_version_id FROM primary_signal.articles ORDER BY id"
+                            )
+                        ).all(),
+                    )
+
+            original_evidence = evidence(source)
+            assert original_evidence[2] == (False, pause.event_id, "source_control_test")
+            before = root / "before.gpg"
+            after = root / "after.gpg"
+            with source.connect() as connection:
+                assert [
+                    row.content_version_id for row in list_retention_candidates(connection)
+                ] == [old_version]
+            backup(source_db, before)
+            damaged = bytearray(before.read_bytes())
+            damaged[-8] ^= 1
+            damaged_archive = root / "damaged.gpg"
+            damaged_archive.write_bytes(damaged)
+            restored_before = open_engine(before_db, owner_role)
+            with pytest.raises(
+                RuntimeError, match="authentication of the synthetic archive failed"
+            ):
+                restore(damaged_archive, before_db)
+            with restored_before.connect() as connection:
+                assert connection.execute(
+                    text("SELECT to_regnamespace('primary_signal') IS NULL")
+                ).scalar_one()
+
+            maintenance = open_engine(source_db, "retention_cleanup_test")
+            assert run_batch(maintenance) == (str(old_version),)
+            backup(source_db, after)
+
+            def text_state(engine: Engine) -> tuple[bool, bool, bool]:
+                with engine.connect() as connection:
+                    row = connection.execute(
+                        text(
+                            "SELECT "
+                            "(SELECT extracted_text IS NOT NULL FROM primary_signal.content_versions "
+                            " WHERE id=:old), "
+                            "(SELECT extracted_text IS NOT NULL FROM primary_signal.content_versions "
+                            " WHERE id=:protected), "
+                            "NOT EXISTS (SELECT 1 FROM primary_signal.articles a "
+                            " JOIN primary_signal.content_versions v ON v.id=a.current_content_version_id "
+                            " WHERE v.extracted_text IS NULL)"
+                        ),
+                        {"old": old_version, "protected": protected_version},
+                    ).one()
+                    return row[0], row[1], row[2]
+
+            restore(before, before_db)
+            assert text_state(restored_before) == (True, True, True)
+            assert run_batch(open_engine(before_db, "retention_cleanup_test")) == (
+                str(old_version),
+            )
+            restore(after, after_db)
+            restored_after = open_engine(after_db, owner_role)
+            for database, engine in ((before_db, restored_before), (after_db, restored_after)):
+                assert text_state(engine) == (False, True, True)
+                assert evidence(engine) == original_evidence
+                with engine.connect() as connection:
+                    assert list_retention_candidates(connection) == ()
+                reader = PostgresStoryReader(open_engine(database, "public_test"))
+                assert reader.get_story(slug) is None
+                restored_scheduler = TransactionalFeedScheduler(
+                    open_engine(database, "scheduler_test"), build_default_catalogue()
+                )
+                assert restored_scheduler.schedule_due() == ScheduleSummary(0, 0, 0)
