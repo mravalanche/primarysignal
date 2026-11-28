@@ -61,6 +61,38 @@ owned containers, networks, the volume and temporary fixture files were
 removed. This closes M2; production deployment and egress verification remain
 open.
 
+## Encrypted backup and retention rehearsal
+
+On the development VM with PostgreSQL 18, GnuPG and the locked development
+environment installed, run the opt-in rehearsal.
+
+```sh
+PRIMARY_SIGNAL_RUN_BACKUP_REHEARSAL=true uv run --locked --offline pytest -q \
+  tests/test_retention_cleanup_postgres.py::test_encrypted_backup_rehearsal
+```
+
+The rehearsal starts a fresh PostgreSQL cluster with a private Unix socket
+and synthetic capability roles. It pauses a due source through source
+control and proves the scheduler skips that source. It publishes and
+suppresses a fictional story, then takes encrypted logical backups before
+and after the retention batch. Authenticated archive decryption must
+succeed before the atomic restore. The damaged archive fails authentication
+and leaves the clean destination without an application schema.
+
+The pre-cleanup archive restores expired text. The rehearsal runs retention
+on that clean, private restore before reading public state. A separate
+post-cleanup archive restores with the expired text already cleared. Both
+restores preserve current and historically published text, version hashes,
+publication decisions and the audited source pause. The cluster, archives
+and temporary encryption material are removed after the exercise. The fixture
+stops its private GnuPG agent before removing its temporary home.
+
+The clean databases share the disposable cluster's pre-provisioned roles, and
+backup and restore use its owner login. The target rehearsal still needs
+operator-selected recovery objectives, least-privilege backup and restore roles,
+encrypted off-host storage, role restoration, key management and a backup expiry
+procedure that covers retained copies of removed text.
+
 ## Operator setup
 
 Copy each `.env.publication.*.example` file to the corresponding ignored file
