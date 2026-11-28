@@ -30,8 +30,13 @@ from primary_signal.jobs import (
 )
 from primary_signal.observability import configure_logging, log_event, log_exception
 from primary_signal.retrieval.client import RetrieverClient
-from primary_signal.retrieval.fixture_rpc import fixture_rpc_origin
+from primary_signal.retrieval.fixture_rpc import (
+    fixture_rpc_client_context,
+    fixture_rpc_origin,
+    fixture_rpc_tls_origin,
+)
 from primary_signal.retrieval.protocol import ARTICLE_FETCH_CAPABILITY, FEED_FETCH_CAPABILITY
+from primary_signal.retrieval.rpc_tls import managed_rpc_origin, rpc_client_context
 
 LOGGER = logging.getLogger(__name__)
 
@@ -250,22 +255,36 @@ def _parser() -> argparse.ArgumentParser:
     opt_in = parser.add_mutually_exclusive_group()
     opt_in.add_argument("--allow-local-fetch", action="store_true")
     opt_in.add_argument("--allow-fixture-rpc", action="store_true")
+    opt_in.add_argument("--allow-fixture-rpc-tls", action="store_true")
+    opt_in.add_argument(
+        "--allow-managed-rpc",
+        action="store_true",
+        help="Use a private mTLS origin after the deployment launcher verifies its policy",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    """Run one queue with an explicit development or test RPC binding."""
+    """Run one queue with an explicitly selected RPC profile."""
 
     parser = _parser()
     args = parser.parse_args(argv)
-    if not args.allow_local_fetch and not args.allow_fixture_rpc:
-        parser.error("processor requires explicit development or test opt-in")
+    if not (
+        args.allow_local_fetch
+        or args.allow_fixture_rpc
+        or args.allow_fixture_rpc_tls
+        or args.allow_managed_rpc
+    ):
+        parser.error("processor requires an explicit RPC opt-in")
     try:
-        origin = (
-            fixture_rpc_origin(args.retriever_origin)
-            if args.allow_fixture_rpc
-            else loopback_retriever_origin(args.retriever_origin)
-        )
+        if args.allow_managed_rpc:
+            origin = managed_rpc_origin(args.retriever_origin)
+        elif args.allow_fixture_rpc_tls:
+            origin = fixture_rpc_tls_origin(args.retriever_origin)
+        elif args.allow_fixture_rpc:
+            origin = fixture_rpc_origin(args.retriever_origin)
+        else:
+            origin = loopback_retriever_origin(args.retriever_origin)
     except (ValueError, argparse.ArgumentTypeError) as error:
         parser.error(str(error))
     configure_logging(level="INFO")
@@ -273,16 +292,38 @@ def main(argv: Sequence[str] | None = None) -> None:
     exit_code = 0
     try:
         application_settings = Settings()
-        if os.environ.get("PRIMARY_SIGNAL_ENVIRONMENT") not in (
-            "development",
-            "test",
-        ) or application_settings.environment.value not in ("development", "test"):
+        raw_environment = os.environ.get("PRIMARY_SIGNAL_ENVIRONMENT")
+        if args.allow_managed_rpc:
+            if (
+                raw_environment != "production"
+                or application_settings.environment.value != "production"
+            ):
+                raise ValueError("managed RPC requires an explicit production environment")
+            if not os.environ.get("PRIMARY_SIGNAL_DATABASE_EXPECTED_ROLE"):
+                raise ValueError("managed RPC requires an explicit database role")
+        elif raw_environment not in ("development", "test") or (
+            application_settings.environment.value not in ("development", "test")
+        ):
             raise ValueError("processor requires development or test environment")
+        if args.allow_fixture_rpc_tls and (
+            raw_environment != "test" or application_settings.environment.value != "test"
+        ):
+            raise ValueError("fixture RPC TLS requires an explicit test environment")
+        ssl_context = None
+        if args.allow_managed_rpc:
+            ssl_context = rpc_client_context()
+        elif args.allow_fixture_rpc_tls:
+            ssl_context = fixture_rpc_client_context()
         settings = ProcessorSettings()
         configure_logging(level=application_settings.log_level.value)
         engine = create_database_engine(processor_database_settings())
         stop_event = threading.Event()
-        with RetrieverClient(origin) as retriever:
+        client = (
+            RetrieverClient(origin, ssl_context=ssl_context)
+            if ssl_context is not None
+            else RetrieverClient(origin)
+        )
+        with client as retriever:
             try:
                 retriever.require_ready(
                     FEED_FETCH_CAPABILITY if args.queue == "ingestion" else ARTICLE_FETCH_CAPABILITY

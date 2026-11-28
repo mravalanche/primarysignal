@@ -4,6 +4,8 @@ import argparse
 import ipaddress
 import json
 import re
+import secrets
+import shutil
 import subprocess
 import tempfile
 import uuid
@@ -36,6 +38,7 @@ from scripts.isolated_retrieval_fixture import (
     TRANSIT_URL,
     UPSTREAM_DNS_IP,
     VOLUME,
+    WORKER_SINK_PORT,
     IsolatedRetrievalFixture,
     create_fixture,
     validate_fixture_models,
@@ -45,11 +48,14 @@ from scripts.publication_smoke_fixture import FixtureBoundaryError, PublicationS
 
 SmokeFailure = publication.SmokeFailure
 DENIED_PORTS = (5432, 8001, 11434, 8080)
+WORKER_OWNERS = ("feed_processor_policy", "article_processor_policy")
 STATE_KEYS = {"dns_queries", "source_requests", "forbidden_requests", "source_443_connections"}
 UPSTREAM_KEYS = {"upstream_udp_queries", "upstream_tcp_queries", "upstream_failures"}
 SOURCE_ID = "10000000-0000-4000-8000-000000000001"
 FEED_ID = "10000000-0000-4000-8000-000000000002"
 JOB_ID = "10000000-0000-4000-8000-000000000003"
+RETENTION_VERSION = "10000000-0000-4000-8000-000000000004"
+RETENTION_ATTEMPT = "10000000-0000-4000-8000-000000000005"
 _live_output = False
 FEED_FAILURE_CATEGORIES = ("feed_evidence", "feed_retrieval", "feed_parse", "feed_no_discovery")
 FAILURE_CATEGORIES = (
@@ -79,7 +85,7 @@ class WorkerExitFailure(SmokeFailure):
 
 # Private stdin carries synthetic parameters. Only bounded booleans/counts return.
 DATABASE_PROBE = r"""
-import json, sys, uuid
+import hashlib, json, sys, uuid
 from sqlalchemy import select, insert, func, text
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -107,6 +113,39 @@ try:
             c.execute(insert(Feed).values(id=fid,source_id=sid,name='Synthetic boundary feed',configured_url=p['feed_url'],normalized_url=identity.normalized_url,url_hash=identity.url_hash,url_normalization_version=identity.normalization_version,next_poll_at=now))
             c.execute(insert(Job).values(id=jid,job_type='feeds.poll',payload_version=1,payload={'feed_id':str(fid)},queue='ingestion',priority=100,run_after=now,max_attempts=3))
             result={'seeded':True}
+        elif p['mode']=='retention_seed':
+            article,current,url=c.execute(
+                select(Article.id,Article.current_content_version_id,ArticleUrl.normalized_url)
+                .join(ArticleUrl,Article.current_canonical_url_id==ArticleUrl.id)
+            ).one()
+            assert current is not None
+            old,attempt=uuid.UUID(p['retention_version']),uuid.UUID(p['retention_attempt'])
+            body='Synthetic expired extracted text'
+            digest=hashlib.sha256(body.encode()).hexdigest()
+            now=c.execute(select(func.clock_timestamp())).scalar_one()
+            c.execute(insert(FetchAttempt).values(
+                id=attempt,article_id=article,retrieval_strategy='direct_http',requested_url=url,
+                redirect_chain=[],status='running',started_at=now,
+            ))
+            c.execute(insert(ContentVersion).values(
+                id=old,article_id=article,origin_fetch_attempt_id=attempt,
+                raw_response_hash=digest,normalized_content_hash=digest,normalization_version=1,
+                extracted_text=body,extractor_name='synthetic',extractor_version='1',fetched_at=now,
+            ))
+            c.execute(text("UPDATE primary_signal.fetch_attempts SET status='fetched', completed_at=:now, resulting_content_version_id=:old WHERE id=:attempt"),dict(now=now,old=old,attempt=attempt))
+            for version in (old,current):
+                c.execute(text("UPDATE primary_signal.articles SET current_content_version_id=:version WHERE id=:article"),dict(version=version,article=article))
+            c.execute(text("UPDATE primary_signal.content_version_retention SET superseded_at=clock_timestamp()-interval '91 days' WHERE content_version_id=:old"),dict(old=old))
+            result={'seeded':True}
+        elif p['mode']=='retention_verify':
+            old=uuid.UUID(p['retention_version'])
+            versions=c.execute(select(ContentVersion.id,ContentVersion.extracted_text,ContentVersion.normalized_content_hash)).all()
+            prior=next(v for v in versions if v.id==old)
+            current=next(v for v in versions if v.id!=old)
+            assert len(versions)==2 and prior.extracted_text is None and current.extracted_text is not None
+            assert prior.normalized_content_hash==hashlib.sha256(b'Synthetic expired extracted text').hexdigest()
+            assert c.execute(select(Article.current_content_version_id)).scalar_one()==current.id
+            result={'expired_cleared':True, 'current_preserved':True}
         else:
             jobs=c.execute(select(Job.id,Job.job_type,Job.status,Job.attempt_count,Job.payload).order_by(Job.job_type)).all()
             attempts=c.execute(select(JobAttempt.status)).scalars().all()
@@ -162,10 +201,19 @@ print(json.dumps(result))
 """
 
 RPC_PROBE = r"""
-import json, sys, urllib.request, urllib.error
+import json, os, sys, urllib.request, urllib.error
 p=json.load(sys.stdin)
-opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-request=urllib.request.Request('http://192.0.2.10:8765/v1/articles/fetch',data=json.dumps({'url':p['url']}).encode(),headers={'Content-Type':'application/json'})
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
+handlers=[urllib.request.ProxyHandler({}),NoRedirect()]
+origin='http://192.0.2.10:8765'
+if 'PRIMARY_SIGNAL_PROCESSOR_RPC_CA_FILE' in os.environ:
+    from primary_signal.retrieval.fixture_rpc import FIXTURE_RPC_TLS_ORIGIN, fixture_rpc_client_context
+    origin=p.get('origin',FIXTURE_RPC_TLS_ORIGIN)
+    handlers.append(urllib.request.HTTPSHandler(context=fixture_rpc_client_context()))
+opener=urllib.request.build_opener(*handlers)
+request=urllib.request.Request(origin+'/v1/articles/fetch',data=json.dumps({'url':p['url']}).encode(),headers={'Content-Type':'application/json'})
 try:
     with opener.open(request,timeout=10) as response:
         result={'status':response.status,'error':None}
@@ -175,8 +223,33 @@ print(json.dumps(result))
 """
 
 
+AUTHENTICATION_PROBE = r"""
+import json, os, socket, ssl, sys
+from primary_signal.retrieval.fixture_rpc import FIXTURE_RPC_HOST, fixture_rpc_client_context
+
+host=json.load(sys.stdin).get('host',FIXTURE_RPC_HOST)
+
+def refused(context, hostname):
+    try:
+        with socket.create_connection((host, 8765), timeout=3) as raw:
+            with context.wrap_socket(raw, server_hostname=hostname) as connection:
+                connection.sendall(b'GET /v1/ready HTTP/1.0\r\nHost: 192.0.2.10\r\n\r\n')
+                return not connection.recv(128)
+    except ssl.SSLError:
+        return True
+
+anonymous=ssl.create_default_context(cafile=os.environ['PRIMARY_SIGNAL_PROCESSOR_RPC_CA_FILE'])
+wrong_identity=fixture_rpc_client_context()
+print(json.dumps({
+    'anonymous_refused':refused(anonymous,host),
+    'wrong_identity_refused':refused(wrong_identity,'wrong.example'),
+}))
+"""
+
+
 PROCESSOR_READINESS_PROBE = r"""
 import json
+import os
 import sys
 from time import monotonic, sleep
 
@@ -189,6 +262,8 @@ from primary_signal.retrieval.fixture_rpc import FIXTURE_RPC_ORIGIN
 
 try:
     expected = json.load(sys.stdin)
+    if expected.get('authenticated') and os.readlink('/proc/self/ns/net') != expected['namespace']:
+        raise ValueError
     settings = DatabaseSettings(connect_timeout_seconds=3, statement_timeout_ms=2000)
     if settings.expected_role != expected['role']:
         raise ValueError
@@ -202,7 +277,12 @@ try:
         engine.dispose()
 
     deadline = monotonic() + 15
-    with RetrieverClient(FIXTURE_RPC_ORIGIN) as client:
+    origin, ssl_context = FIXTURE_RPC_ORIGIN, None
+    if expected.get('authenticated'):
+        from primary_signal.retrieval.fixture_rpc import FIXTURE_RPC_TLS_ORIGIN, fixture_rpc_client_context
+        origin, ssl_context = FIXTURE_RPC_TLS_ORIGIN, fixture_rpc_client_context()
+    origin = expected.get('origin', origin)
+    with RetrieverClient(origin, **({'ssl_context':ssl_context} if ssl_context else {})) as client:
         while True:
             try:
                 client.require_ready(expected['capability'])
@@ -640,18 +720,25 @@ def _inspect(
     if service != "database":
         adds = {name.removeprefix("CAP_") for name in cast(list[str], host.get("CapAdd") or [])}
         if set(host.get("CapDrop") or []) != {"ALL"} or adds != (
-            {"NET_ADMIN"} if service == "policy" else set()
+            {"NET_ADMIN"}
+            if service == "policy" or (fixture.authenticated and service in WORKER_OWNERS)
+            else set()
         ):
             raise SmokeFailure("container capability boundary")
     return state
 
 
 def _wait(
-    fixture: IsolatedRetrievalFixture, service: str, *, exited: bool = False, healthy: bool = False
+    fixture: IsolatedRetrievalFixture,
+    service: str,
+    *,
+    identifier: str | None = None,
+    exited: bool = False,
+    healthy: bool = False,
 ) -> dict[str, Any]:
     deadline = monotonic() + 45
     while True:
-        state = _inspect(fixture, service)
+        state = _inspect(fixture, service, identifier)
         current = state["State"]
         if exited and current["Status"] == "exited":
             return state
@@ -709,6 +796,7 @@ def _policy(fixture: IsolatedRetrievalFixture) -> dict[str, int]:
         transit_example=fixture.transit_example,
         rpc_interface=interfaces.get("rpc"),
         egress_interface=interfaces.get("egress"),
+        **({"rpc_addresses": fixture.rpc_addresses} if fixture.managed_subnets else {}),
     )
 
 
@@ -866,7 +954,24 @@ def _ready(fixture: IsolatedRetrievalFixture) -> None:
                 "-c",
                 PROCESSOR_READINESS_PROBE,
                 input_text=json.dumps(
-                    {"database": fixture.database_name, "role": role, "capability": capability}
+                    {
+                        "database": fixture.database_name,
+                        "role": role,
+                        "capability": capability,
+                        **(
+                            {
+                                "authenticated": True,
+                                "namespace": _namespace(fixture, service + "_policy"),
+                                **(
+                                    {"origin": _managed_origin(fixture)}
+                                    if fixture.managed_subnets
+                                    else {}
+                                ),
+                            }
+                            if fixture.authenticated
+                            else {}
+                        ),
+                    }
                 ),
                 stage=stage,
                 timeout=30,
@@ -875,6 +980,35 @@ def _ready(fixture: IsolatedRetrievalFixture) -> None:
         )
         if set(result) != {"ready"} or result["ready"] is not True:
             raise SmokeFailure(stage)
+
+
+def _authenticated_readiness(fixture: IsolatedRetrievalFixture) -> None:
+    _ready(fixture)
+    if not fixture.authenticated:
+        return
+    stage = "processor RPC authentication"
+    result = _json(
+        _compose(
+            fixture,
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "feed_processor",
+            "python",
+            "-c",
+            AUTHENTICATION_PROBE,
+            input_text=json.dumps({"host": fixture.rpc_addresses[0]}),
+            stage=stage,
+            timeout=20,
+        ),
+        stage,
+    )
+    if result != {"anonymous_refused": True, "wrong_identity_refused": True}:
+        raise SmokeFailure(stage)
+    _progress(
+        "authenticated worker readiness passed and rejected missing client certificates and wrong server identity"
+    )
 
 
 def _managed_restart(fixture: IsolatedRetrievalFixture, owner: dict[str, Any]) -> None:
@@ -904,10 +1038,22 @@ def _managed_restart(fixture: IsolatedRetrievalFixture, owner: dict[str, Any]) -
             if monotonic() >= deadline:
                 raise
             sleep(0.2)
+    if fixture.authenticated:
+        for service in WORKER_OWNERS:
+            previous = _inspect(fixture, service)
+            _docker(fixture, "restart", previous["Id"], stage="owned worker policy restart")
+            renewed = _wait(fixture, service, healthy=True)
+            if (
+                renewed["Id"] != previous["Id"]
+                or renewed["State"]["StartedAt"] == previous["State"]["StartedAt"]
+            ):
+                raise SmokeFailure("worker policy owner restart")
+            _worker_policy(fixture, service.removesuffix("_policy"))
     for service in ("synthetic", "probe", "retriever"):
         _docker(fixture, "start", identities[service], stage="verified workload restart")
     _topology(fixture)
-    _ready(fixture)
+    _authenticated_readiness(fixture)
+    _verify_worker_egress(fixture)
     result = _json(
         _compose(
             fixture,
@@ -919,7 +1065,7 @@ def _managed_restart(fixture: IsolatedRetrievalFixture, owner: dict[str, Any]) -
             "python",
             "-c",
             RPC_PROBE,
-            input_text=json.dumps({"url": ARTICLE_URL}),
+            input_text=json.dumps(_rpc_input(fixture, ARTICLE_URL)),
             stage="post-restart real retrieval",
             timeout=30,
         ),
@@ -987,6 +1133,11 @@ def _database(fixture: IsolatedRetrievalFixture, mode: str) -> dict[str, Any]:
         "article_url": ARTICLE_URL,
         "content_hash": EXPECTED_NORMALIZED_HASH,
         "title": EXPECTED_TITLE,
+        **(
+            {"retention_version": RETENTION_VERSION, "retention_attempt": RETENTION_ATTEMPT}
+            if mode.startswith("retention_")
+            else {}
+        ),
     }
     return _json(
         _compose(
@@ -1034,25 +1185,200 @@ def _pipeline_snapshot(value: dict[str, Any], *, complete: bool) -> None:
         raise SmokeFailure("feed content separation")
 
 
+def _worker_policy(
+    fixture: IsolatedRetrievalFixture, service: str
+) -> tuple[dict[str, Any], dict[str, int]]:
+    from scripts.isolated_worker_policy import (
+        WORKER_POLICY_TABLE,
+        WorkerPolicyEndpoints,
+        validate_worker_policy_readback,
+    )
+
+    owner = _inspect(fixture, service + "_policy")
+    if owner["State"]["Status"] != "running" or set(owner["NetworkSettings"]["Networks"]) != {
+        f"{fixture.project}_{name}" for name in NETWORKS
+    }:
+        raise SmokeFailure("guarded processor policy owner")
+    front, database = fixture.managed_subnets or (None, None)
+    offset = 11 if service == "feed_processor" else 12
+    endpoints = (
+        WorkerPolicyEndpoints(
+            rpc_worker=str(front[offset]),
+            rpc_peer=str(front[10]),
+            db_worker=str(database[offset]),
+            db_peer=str(database[10]),
+        )
+        if front is not None and database is not None
+        else None
+    )
+    counters = validate_worker_policy_readback(
+        _docker(
+            fixture,
+            "exec",
+            owner["Id"],
+            "nft",
+            "-j",
+            "list",
+            "table",
+            "inet",
+            WORKER_POLICY_TABLE,
+            stage="processor policy readback",
+        ),
+        service,
+        endpoints=endpoints,
+    )
+    return owner, counters
+
+
+def _verify_worker_egress(fixture: IsolatedRetrievalFixture) -> None:
+    if not fixture.authenticated:
+        return
+    url = f"http://{fixture.worker_sink_ip}:{WORKER_SINK_PORT}"
+    count_probe = """
+import json,sys,urllib.request
+url=json.load(sys.stdin)['url']
+with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url,timeout=2) as response:
+    print(json.dumps({'receipts':int(response.read(16))}))
+"""
+    attempt_probe = """
+import json,sys,urllib.request,urllib.error
+url=json.load(sys.stdin)['url']
+try:
+    urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url,timeout=1).close()
+except (TimeoutError,urllib.error.URLError):
+    print(json.dumps({'denied':True}))
+else:
+    print(json.dumps({'denied':False}))
+"""
+    _wait(fixture, "worker_sink", healthy=True)
+    if _python(fixture, "worker_sink", count_probe, {"url": url + "/count"}) != {"receipts": 0}:
+        raise SmokeFailure("healthy worker sink control")
+    for owner_service in WORKER_OWNERS:
+        service = owner_service.removesuffix("_policy")
+        before_owner, before = _worker_policy(fixture, service)
+        denied = _python(fixture, owner_service, attempt_probe, {"url": url + "/hit"})
+        after_owner, after = _worker_policy(fixture, service)
+        if (
+            denied != {"denied": True}
+            or after_owner["Id"] != before_owner["Id"]
+            or after_owner["State"]["StartedAt"] != before_owner["State"]["StartedAt"]
+            or after["output_drop"] <= before["output_drop"]
+            or _python(fixture, "worker_sink", count_probe, {"url": url + "/count"})
+            != {"receipts": 0}
+        ):
+            raise SmokeFailure("processor egress denial evidence")
+    _progress("both processor namespace policies blocked the owned healthy sink")
+
+
+def _worker_boundary(
+    fixture: IsolatedRetrievalFixture, state: dict[str, Any], service: str | None = None
+) -> None:
+    config = state["Config"]
+    host = state["HostConfig"]
+    security = host.get("SecurityOpt")
+    if (
+        config.get("Image") != fixture.image
+        or config.get("User") != "10001:10001"
+        or host.get("ReadonlyRootfs") is not True
+        or host.get("PublishAllPorts") is not False
+        or host.get("PortBindings")
+        or security not in (["no-new-privileges:true"], ["no-new-privileges=true"])
+    ):
+        raise SmokeFailure("processor privilege boundary")
+
+    mounts = [
+        mount
+        for mount in cast(list[dict[str, Any]], state.get("Mounts") or [])
+        if (mount.get("Type"), mount.get("Destination")) != ("tmpfs", "/tmp")  # noqa: S108 - container path.
+    ]
+    expected_mounts = {(str(fixture.directory / "resolv.conf"), "/etc/resolv.conf")}
+    if fixture.authenticated:
+        if service is None:
+            raise SmokeFailure("guarded worker service missing")
+        expected_mounts = {
+            (source, target)
+            for source, target, mode in (
+                item.rsplit(":", 2)
+                for item in fixture.expected_compose["services"][service]["volumes"]
+            )
+            if mode == "ro"
+        }
+    actual_mounts = {(mount.get("Source"), mount.get("Destination")) for mount in mounts}
+    if (
+        actual_mounts != expected_mounts
+        or len(mounts) != len(expected_mounts)
+        or any(mount.get("Type") != "bind" or mount.get("RW") is not False for mount in mounts)
+    ):
+        raise SmokeFailure("processor mount boundary")
+
+    if fixture.authenticated:
+        if service is None:
+            raise SmokeFailure("guarded worker service missing")
+        owner, _ = _worker_policy(fixture, service)
+        if host.get("NetworkMode") != "container:" + owner["Id"]:
+            raise SmokeFailure("shared processor namespace")
+        return
+
+    networks = state["NetworkSettings"]["Networks"]
+    expected = {f"{fixture.project}_{name}": name for name in NETWORKS}
+    if set(networks) != set(expected) or host.get("NetworkMode") not in expected:
+        raise SmokeFailure("processor namespace isolation")
+    for name, key in expected.items():
+        stage = "owned processor network"
+        network = _json(
+            _docker(fixture, "network", "inspect", "--format", "{{json .}}", name, stage=stage),
+            stage,
+        )
+        identifier = network.get("Id")
+        labels = cast(dict[str, Any], network.get("Labels") or {})
+        # Docker can leave NetworkID empty until the stopped container starts.
+        # Its configured network name must still resolve to the fixture-owned bridge.
+        if (
+            network.get("Name") != name
+            or not isinstance(identifier, str)
+            or re.fullmatch(r"[0-9a-f]{64}", identifier) is None
+            or network.get("Driver") != "bridge"
+            or network.get("Internal") is not True
+            or labels.get("com.docker.compose.project") != fixture.project
+            or labels.get("com.docker.compose.network") != key
+            or networks[name].get("NetworkID", "") not in ("", identifier)
+        ):
+            raise SmokeFailure(stage)
+
+
 def _worker(fixture: IsolatedRetrievalFixture, service: str, owner: dict[str, Any]) -> None:
+    if service not in ("feed_processor", "article_processor"):
+        raise SmokeFailure("packaged worker service")
+    if fixture.authenticated:
+        _worker_policy(fixture, service)
     _owner_unchanged(fixture, owner)
     _compose(
         fixture,
         "up",
-        "--detach",
+        "--no-start",
+        "--no-recreate",
         "--no-deps",
         "--no-build",
         service,
-        stage="packaged worker startup",
+        stage="packaged worker creation",
     )
-    state = _wait(fixture, service, exited=True)
-    if (
-        set(state["NetworkSettings"]["Networks"]) != {fixture.project + "_" + n for n in NETWORKS}
-        or state["HostConfig"]["NetworkMode"] == "container:" + owner["Id"]
-    ):
-        raise SmokeFailure("processor namespace isolation")
+    state = _inspect(fixture, service)
+    if state["State"]["Status"] not in ("created", "exited"):
+        raise SmokeFailure("stopped processor admission")
+    _worker_boundary(fixture, state, service) if fixture.authenticated else _worker_boundary(
+        fixture, state
+    )
+    identifier = state["Id"]
     _owner_unchanged(fixture, owner)
-    if state["State"]["ExitCode"] != 0:
+    _docker(fixture, "start", identifier, stage="verified packaged worker startup")
+    completed = _wait(fixture, service, identifier=identifier, exited=True)
+    _worker_boundary(fixture, completed, service) if fixture.authenticated else _worker_boundary(
+        fixture, completed
+    )
+    _owner_unchanged(fixture, owner)
+    if completed["State"]["StartedAt"] == state["State"]["StartedAt"]:
+        raise SmokeFailure("packaged worker unchanged start")
+    if completed["State"]["ExitCode"] != 0:
         raise WorkerExitFailure("packaged processor exit")
 
 
@@ -1074,7 +1400,7 @@ def _rejected_targets(fixture: IsolatedRetrievalFixture) -> None:
                 "python",
                 "-c",
                 RPC_PROBE,
-                input_text=json.dumps({"url": url}),
+                input_text=json.dumps(_rpc_input(fixture, url)),
                 stage="real API denied target",
                 timeout=30,
             ),
@@ -1603,6 +1929,55 @@ def _progress(message: str) -> None:
     print("Synthetic isolated retrieval: " + message + ".", flush=True)
 
 
+def _verify_managed_admission(fixture: IsolatedRetrievalFixture, owner: dict[str, Any]) -> None:
+    service = "feed_processor"
+    worker_owner, _ = _worker_policy(fixture, service)
+    before = _database(fixture, "snapshot")
+    _docker(fixture, "stop", "--time", "5", worker_owner["Id"], stage="managed policy stop")
+    try:
+        _worker(fixture, service, owner)
+    except SmokeFailure as error:
+        if str(error) != "guarded processor policy owner":
+            raise
+    else:
+        raise SmokeFailure("managed worker launched without policy owner")
+    if _database(fixture, "snapshot") != before:
+        raise SmokeFailure("managed worker changed queue without policy owner")
+    _docker(fixture, "start", worker_owner["Id"], stage="managed policy recovery")
+    restarted = _wait(fixture, service + "_policy", healthy=True)
+    if (
+        restarted["Id"] != worker_owner["Id"]
+        or restarted["State"]["StartedAt"] == worker_owner["State"]["StartedAt"]
+    ):
+        raise SmokeFailure("managed policy admission recovery")
+    _worker_policy(fixture, service)
+    _progress("managed worker stayed out of the queue while its policy owner was stopped")
+
+
+def _retention(fixture: IsolatedRetrievalFixture) -> None:
+    if _database(fixture, "retention_seed") != {"seeded": True}:
+        raise SmokeFailure("Docker retention seed")
+    stage = "Docker retention cleanup"
+    result = _json(
+        _compose(
+            fixture,
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "retention_cleanup",
+            stage=stage,
+            timeout=30,
+        ),
+        stage,
+    )
+    if result != {"count": 1, "content_version_ids": [RETENTION_VERSION]} or _database(
+        fixture, "retention_verify"
+    ) != {"expired_cleared": True, "current_preserved": True}:
+        raise SmokeFailure(stage)
+    _progress("restricted retention worker cleared expired text and preserved the current version")
+
+
 def _exercise(fixture: IsolatedRetrievalFixture, live_counts: dict[str, int] | None = None) -> None:
     _progress("building tracked runtime and narrow policy tooling")
     context = publication._build_context(_shared(fixture))  # pyright: ignore[reportPrivateUsage]
@@ -1646,10 +2021,14 @@ def _exercise(fixture: IsolatedRetrievalFixture, live_counts: dict[str, int] | N
         "--no-build",
         "database",
         "policy",
+        *(WORKER_OWNERS if fixture.authenticated else ()),
         stage="guarded namespace startup",
         timeout=120,
     )
     _policy(fixture)  # Must succeed before any real retriever starts.
+    if fixture.authenticated:
+        for service in WORKER_OWNERS:
+            _worker_policy(fixture, service.removesuffix("_policy"))
     _progress("verified installed default-deny policy before retriever startup")
     _compose(
         fixture,
@@ -1671,6 +2050,7 @@ def _exercise(fixture: IsolatedRetrievalFixture, live_counts: dict[str, int] | N
         "--no-build",
         "synthetic",
         "probe",
+        *(("worker_sink",) if fixture.authenticated else ()),
         stage="synthetic services",
     )
     deadline = monotonic() + 15
@@ -1736,7 +2116,10 @@ def _exercise(fixture: IsolatedRetrievalFixture, live_counts: dict[str, int] | N
     )
     _wait(fixture, "retriever")
     owner = _topology(fixture)
-    _ready(fixture)
+    _authenticated_readiness(fixture)
+    _verify_worker_egress(fixture)
+    if fixture.managed_subnets:
+        _verify_managed_admission(fixture, owner)
     before = _state(fixture)
     _worker(fixture, "feed_processor", owner)
     _pipeline_snapshot(_database(fixture, "snapshot"), complete=False)
@@ -1760,10 +2143,52 @@ def _exercise(fixture: IsolatedRetrievalFixture, live_counts: dict[str, int] | N
     _no_upstream(fixture)
     _managed_restart(fixture, owner)
     _no_upstream(fixture)
+    if fixture.managed_subnets:
+        _retention(fixture)
     if fixture.transit_example:
         _transit(fixture)
     if fixture.live_three_sources:
         _live_sources(fixture, live_counts if live_counts is not None else {})
+
+
+def _managed_origin(fixture: IsolatedRetrievalFixture) -> str:
+    return f"https://{fixture.rpc_addresses[0]}:8765"
+
+
+def _rpc_input(fixture: IsolatedRetrievalFixture, url: str) -> dict[str, str]:
+    return {"url": url, **({"origin": _managed_origin(fixture)} if fixture.managed_subnets else {})}
+
+
+def _unused_private_bridges() -> tuple[ipaddress.IPv4Network, ipaddress.IPv4Network]:
+    ip = shutil.which("ip", path="/usr/sbin:/usr/bin:/bin")
+    if ip is None:
+        raise SmokeFailure("host route inspection tool")
+    data = subprocess.check_output(  # noqa: S603 - fixed executable and read-only host operation.
+        [ip, "-j", "-4", "route", "show", "table", "all"],
+        env={"PATH": "/usr/sbin:/usr/bin:/bin"},
+        text=True,
+        timeout=5,
+    )
+    used = [
+        ipaddress.IPv4Network(entry["dst"], strict=False)
+        for entry in json.loads(data)
+        if entry.get("dst") not in (None, "default")
+    ]
+    # Use only temporary RFC1918 bridges that do not shadow a host route.
+    # Docker also checks for collisions against its own current networks.
+    ranges = ((10, 0, 256), (172, 16, 16), (192, 168, 1))
+    choices: list[ipaddress.IPv4Network] = []
+    for _ in range(256):
+        first, second, count = secrets.choice(ranges)
+        net = ipaddress.IPv4Network(
+            f"{first}.{second + secrets.randbelow(count)}.{secrets.randbelow(256)}.0/24"
+        )
+        if any(net.overlaps(other) for other in (*used, *choices)):
+            continue
+        choices.append(net)
+        if len(choices) == 2:
+            return choices[0], choices[1]
+    raise SmokeFailure("unused private Docker bridge allocation")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1778,7 +2203,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Also verify the three fixed public source classes; print aggregate counts only",
     )
+    parser.add_argument(
+        "--authenticated",
+        action="store_true",
+        help="Verify a synthetic fixture with mutual TLS and dedicated worker namespace policies",
+    )
+    parser.add_argument(
+        "--managed-docker",
+        action="store_true",
+        help="Run production RPC entrypoints inside synthetic disposable private Docker bridges",
+    )
     args = parser.parse_args(argv)
+    if (args.authenticated or args.managed_docker) and (
+        args.transit_example or args.live_three_sources
+    ):
+        parser.error("authenticated fixture is synthetic only")
     global _live_output
     _live_output = args.live_three_sources
     counts = {
@@ -1803,6 +2242,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 policy_image=project + ":policy",
                 transit_example=args.transit_example or args.live_three_sources,
                 live_three_sources=args.live_three_sources,
+                authenticated=args.authenticated or args.managed_docker,
+                managed_subnets=_unused_private_bridges() if args.managed_docker else None,
             )
             owned = False
             try:

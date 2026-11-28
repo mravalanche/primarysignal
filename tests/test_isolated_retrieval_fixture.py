@@ -627,3 +627,47 @@ def test_live_dns_allowlist_has_no_wildcards_aliases_or_extra_types(
     for host in isolated.LIVE_DNS_HOSTS:
         namespace["answer"](_question(host, 15))
     factory.assert_not_called()
+
+
+def test_authenticated_fixture_uses_separate_worker_owners_and_keys(tmp_path: Path) -> None:
+    fixture = isolated.create_fixture(
+        ROOT,
+        tmp_path / "authenticated",
+        "synthetic-authenticated",
+        image="synthetic-app:local",
+        policy_image="synthetic-policy:local",
+        authenticated=True,
+    )
+    profiles = fixture.expected_compose["services"]
+    for service, leaf in (("feed_processor", "feed"), ("article_processor", "article")):
+        worker = profiles[service]
+        owner = profiles[service + "_policy"]
+        assert worker["network_mode"] == "service:" + service + "_policy"
+        assert worker["depends_on"] == {
+            service + "_policy": {"condition": "service_healthy", "required": True}
+        }
+        assert worker["cap_drop"] == ["ALL"]
+        assert "networks" not in worker
+        assert set(owner["networks"]) == set(isolated.NETWORKS)
+        assert owner["cap_add"] == ["NET_ADMIN"]
+        assert worker["environment"]["PRIMARY_SIGNAL_PROCESSOR_RPC_KEY_FILE"] == (
+            f"/fixture/tls/{leaf}.key"
+        )
+        assert worker["command"][-1] == "--allow-fixture-rpc-tls"
+    assert profiles["retriever"]["command"][1] == "--allow-fixture-rpc-tls"
+    assert all(network["internal"] for network in fixture.expected_compose["networks"].values())
+
+
+@pytest.mark.parametrize("profile", ["transit_example", "live_three_sources"])
+def test_authenticated_fixture_rejects_outbound_modes(tmp_path: Path, profile: str) -> None:
+    with pytest.raises(FixtureBoundaryError, match="authenticated fixture is synthetic only"):
+        isolated.create_fixture(
+            ROOT,
+            tmp_path / "guarded-outbound",
+            "synthetic-authenticated",
+            image="synthetic-app:local",
+            policy_image="synthetic-policy:local",
+            authenticated=True,
+            transit_example=profile == "transit_example",
+            live_three_sources=profile == "live_three_sources",
+        )

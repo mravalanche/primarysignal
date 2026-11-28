@@ -15,3 +15,26 @@ pages hold the detail behind the project overview.
 The database-backed publication exercise is separate from the database-free
 Docker preview. Its browser smoke verifies publication state across restarts;
 the delivery plan and progress ledger record the remaining exit checks.
+
+## Disposable ingestion rehearsal
+
+Run `uv run --locked --offline poe disposable-ingestion-rehearsal` from the
+development checkout with Docker Compose, PostgreSQL 18 tools and GnuPG
+installed. The tasks run in sequence so a failed ingestion check stops the
+rehearsal before backup and restore. The ingestion fixture uses internal
+Docker networks and synthetic source data. It checks each stopped worker's
+image, privileges, mounts and bridge attachments, then rechecks the retriever
+policy before starting that exact container. The backup step creates a
+separate private PostgreSQL cluster and removes its encrypted archives on exit.
+The final bind-mount check uses two network-disabled PostgreSQL 18.6
+containers. It writes the encrypted archive through a host bind mount, removes
+the source container and its volumes, then reads the archive through a
+read-only mount and restores it into a clean container. Run this step on its
+own with `uv run --locked --offline poe docker-bind-backup-rehearsal` after
+the PostgreSQL image is available locally. An uncached Docker image build may
+fetch its pinned dependencies.
+
+This command verifies the disposable setup. Production enablement requires
+evidence for the deployed network policy, private RPC identity, database grants,
+and off-host recovery. See [isolated retrieval](isolated-retrieval.md) and
+[encrypted recovery](disposable-publication.md#encrypted-backup-and-retention-rehearsal).

@@ -472,9 +472,8 @@ fencing and exactly one searchable version. The feed-container case also
 passes SIGKILL and same-container/database recovery, committing one poll and
 article lineage with exactly one untouched retrieval job. Combined with the
 controlled re-poll/dedupe and timeout/retry tests, this completes M3's recovery
-exit check. Live-source ingestion and deployment controls remain open.
-The local processor now checks retriever protocol and queue capability before
-recovering leases or claiming jobs. Production retrieval remains unbound. A fixed development/test RPC profile
+exit check. The local processor checks retriever protocol and queue capability
+before recovering leases or claiming jobs. A fixed development/test RPC profile
 now permits separate fixture namespaces at one reserved endpoint without
 changing retrieval-target policy. A synthetic namespace smoke now verifies actual nftables allow/deny rules,
 fixture DNS, separate real retriever/processor data flow and managed policy
@@ -492,13 +491,19 @@ reported an HTTP response rejection on the SANS ISC article. The reviewed
 Cloudflare research feed completed the proof on 2026-11-28. CERT-EU, Jenkins
 and Cloudflare each produced a persisted version, correct provenance and a
 body-derived search hit, and cleanup passed. The three-source check is complete.
-Continue production-binding preflight and verify target retention and recovery.
-Production readiness remains open. Before
-unattended live polling, verify deployment egress controls and service readiness
-on the target deployment. Source-disable serialization and fixed-policy
-extracted-text cleanup have isolated PostgreSQL tests; verify their operation
-and backup retention on the target deployment. The local retriever's test
-opt-in is not a production deployment configuration.
+The managed production profiles subsequently passed the local Docker
+rehearsal. Workers authenticated the retriever, checked their assigned
+database roles and ran only after readback of their network policy. The
+fixture proved a healthy sink received no denied requests and the queue
+stayed unchanged while a worker's policy owner was stopped. The checks
+repeated after policy restart. The restricted cleanup login cleared expired
+extracted text while preserving the current article version. The encrypted
+bind-mount backup survived container and volume removal and was restored
+into a clean container on the same host.
+
+This completes M3 for the approved local Docker target. Persistent public
+deployment, its operating controls and host-loss recovery belong to release
+readiness. Continue with the reference corpus and model evaluation.
 
 The local metadata-only job-health command reports queue counts, retries,
 expired leases and dead jobs through a separate read-only capability. It aids

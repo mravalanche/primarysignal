@@ -30,6 +30,8 @@ def fixture(tmp_path: Path) -> IsolatedRetrievalFixture:
             root=tmp_path,
             directory=tmp_path,
             project="synthetic-boundary",
+            authenticated=False,
+            managed_subnets=None,
             image="synthetic:local",
             policy_image="synthetic:policy",
             env={"PATH": os.defpath},
@@ -120,6 +122,167 @@ def test_exact_owned_identity_required(
     monkeypatch.setattr(smoke, "_docker", cast(Callable[..., Any], mock_2))
     with pytest.raises(smoke.SmokeFailure):
         smoke._inspect(fixture(tmp_path), "policy", IDENTIFIER)
+
+
+@pytest.fixture
+def worker_admission(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> tuple[IsolatedRetrievalFixture, dict[str, Any], dict[str, dict[str, Any]], list[str]]:
+    f = fixture(tmp_path)
+    worker = state("feed_processor")
+    worker["Config"]["Image"] = f.image
+    worker["Config"]["User"] = "10001:10001"
+    worker["HostConfig"].update(
+        ReadonlyRootfs=True, PublishAllPorts=False, SecurityOpt=["no-new-privileges:true"]
+    )
+    worker["Mounts"] = [
+        {
+            "Type": "bind",
+            "Source": str(f.directory / "resolv.conf"),
+            "Destination": "/etc/resolv.conf",
+            "RW": False,
+        }
+    ]
+    worker["State"]["Status"] = "created"
+    networks = {
+        f"{f.project}_{name}": {
+            "Id": str(index) * 64,
+            "Name": f"{f.project}_{name}",
+            "Driver": "bridge",
+            "Internal": True,
+            "Labels": {"com.docker.compose.project": f.project, "com.docker.compose.network": name},
+        }
+        for index, name in enumerate(smoke.NETWORKS, start=2)
+    }
+    worker["NetworkSettings"]["Networks"] = {name: {"NetworkID": ""} for name in networks}
+    events: list[str] = []
+
+    def compose(_fixture: IsolatedRetrievalFixture, *args: str, **_kwargs: Any) -> str:
+        if args == ("ps", "--all", "--quiet", "feed_processor"):
+            events.append("lookup")
+            return IDENTIFIER
+        assert args == (
+            "up",
+            "--no-start",
+            "--no-recreate",
+            "--no-deps",
+            "--no-build",
+            "feed_processor",
+        )
+        events.append("create")
+        return ""
+
+    def docker(_fixture: IsolatedRetrievalFixture, *args: str, **_kwargs: Any) -> str:
+        if args == ("inspect", "--format", "{{json .}}", IDENTIFIER):
+            events.append("inspect")
+            if "start" in events:
+                worker["State"].update(Status="exited", StartedAt="next")
+            return json.dumps(worker)
+        if args[:4] == ("network", "inspect", "--format", "{{json .}}"):
+            events.append("network")
+            return json.dumps(networks[args[4]])
+        assert args == ("start", IDENTIFIER)
+        events.append("start")
+        return IDENTIFIER
+
+    def check_owner(_fixture: IsolatedRetrievalFixture, _owner: dict[str, Any]) -> None:
+        events.append("owner")
+
+    monkeypatch.setattr(smoke, "_compose", compose)
+    monkeypatch.setattr(smoke, "_docker", docker)
+    monkeypatch.setattr(smoke, "_owner_unchanged", check_owner)
+    return f, worker, networks, events
+
+
+@pytest.mark.parametrize("initial_status", ["created", "exited"])
+def test_worker_starts_only_the_inspected_stopped_container(
+    worker_admission: tuple[IsolatedRetrievalFixture, dict[str, Any], dict[str, Any], list[str]],
+    initial_status: str,
+) -> None:
+    f, worker, _, events = worker_admission
+    worker["State"]["Status"] = initial_status
+    smoke._worker(f, "feed_processor", state())
+    assert events == [
+        "owner",
+        "create",
+        "lookup",
+        "inspect",
+        "network",
+        "network",
+        "owner",
+        "start",
+        "inspect",
+        "network",
+        "network",
+        "owner",
+    ]
+
+
+@pytest.mark.parametrize(
+    "rejected",
+    [
+        "running",
+        "unexpected_network",
+        "foreign_network",
+        "wrong_network_id",
+        "root",
+        "published_port",
+        "added_capability",
+        "missing_security_option",
+        "wrong_image",
+        "writable_resolver",
+        "unexpected_mount",
+    ],
+)
+def test_unsafe_worker_container_never_starts(
+    worker_admission: tuple[IsolatedRetrievalFixture, dict[str, Any], dict[str, Any], list[str]],
+    rejected: str,
+) -> None:
+    f, worker, networks, events = worker_admission
+    name = next(iter(networks))
+    if rejected == "running":
+        worker["State"]["Status"] = "running"
+    elif rejected == "unexpected_network":
+        worker["NetworkSettings"]["Networks"]["bridge"] = {}
+    elif rejected == "foreign_network":
+        networks[name]["Labels"]["com.docker.compose.project"] = "foreign"
+    elif rejected == "wrong_network_id":
+        worker["NetworkSettings"]["Networks"][name]["NetworkID"] = "f" * 64
+    elif rejected == "root":
+        worker["Config"]["User"] = "0:0"
+    elif rejected == "published_port":
+        worker["HostConfig"]["PortBindings"] = {"80/tcp": [{"HostPort": "80"}]}
+    elif rejected == "added_capability":
+        worker["HostConfig"]["CapAdd"] = ["SYS_ADMIN"]
+    elif rejected == "wrong_image":
+        worker["Config"]["Image"] = "other:local"
+    elif rejected == "writable_resolver":
+        worker["Mounts"][0]["RW"] = True
+    elif rejected == "unexpected_mount":
+        worker["Mounts"].append({"Type": "bind", "Destination": "/unexpected"})
+    else:
+        worker["HostConfig"]["SecurityOpt"] = []
+
+    with pytest.raises(smoke.SmokeFailure):
+        smoke._worker(f, "feed_processor", state())
+    assert "inspect" in events and "start" not in events
+
+
+def test_policy_owner_change_during_worker_admission_prevents_start(
+    monkeypatch: pytest.MonkeyPatch,
+    worker_admission: tuple[IsolatedRetrievalFixture, dict[str, Any], dict[str, Any], list[str]],
+) -> None:
+    f, _, _, events = worker_admission
+
+    def check_owner(_fixture: IsolatedRetrievalFixture, _owner: dict[str, Any]) -> None:
+        events.append("owner")
+        if events.count("owner") == 2:
+            raise smoke.SmokeFailure("policy owner lifetime")
+
+    monkeypatch.setattr(smoke, "_owner_unchanged", check_owner)
+    with pytest.raises(smoke.SmokeFailure, match="policy owner lifetime"):
+        smoke._worker(f, "feed_processor", state())
+    assert events == ["owner", "create", "lookup", "inspect", "network", "network", "owner"]
 
 
 def test_unapproved_destination_is_rejected_before_any_inspection(
@@ -1393,3 +1556,23 @@ def test_bad_private_mode_emits_only_unexpected_json(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert result.stdout.strip() == json.dumps({"failure": "unexpected"})
     assert result.stderr == ""
+
+
+def test_authenticated_worker_policy_is_checked_before_container_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = fixture(tmp_path)
+    object.__setattr__(f, "authenticated", True)
+    policy = MagicMock(side_effect=smoke.SmokeFailure("guarded processor policy owner"))
+    compose = MagicMock()
+    docker = MagicMock()
+    monkeypatch.setattr(smoke, "_worker_policy", policy)
+    monkeypatch.setattr(smoke, "_compose", compose)
+    monkeypatch.setattr(smoke, "_docker", docker)
+
+    with pytest.raises(smoke.SmokeFailure, match="guarded processor policy owner"):
+        smoke._worker(f, "feed_processor", {})
+
+    policy.assert_called_once_with(f, "feed_processor")
+    compose.assert_not_called()
+    docker.assert_not_called()
