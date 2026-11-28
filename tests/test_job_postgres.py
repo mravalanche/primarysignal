@@ -6,10 +6,12 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
+from typing import Any, cast
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from psycopg import Connection as PsycopgConnection
 from sqlalchemy import Engine, create_engine, func, insert, select, text, update
 
 from primary_signal.jobs.catalogue import build_default_catalogue
@@ -88,6 +90,54 @@ def test_enqueue_deduplicates_active_jobs(job_engine: Engine) -> None:
                 == 1
             )
         finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_prepared_enqueue_infers_active_job_index_with_generic_plan(job_engine: Engine) -> None:
+    key = f"feed:{uuid.uuid4()}"
+    payload = PollFeedV1(feed_id=uuid.uuid4())
+    with job_engine.connect() as connection:
+        transaction = connection.begin()
+        driver = cast(PsycopgConnection[Any], connection.connection.driver_connection)
+        threshold = driver.prepare_threshold
+        driver.prepare_threshold = 0
+        repository = JobRepository(connection, _catalogue())
+
+        def enqueue() -> EnqueueResult:
+            return repository.enqueue(
+                job_type="feeds.poll",
+                payload_version=1,
+                payload=payload,
+                priority=100,
+                deduplication_key=key,
+            )
+
+        try:
+            connection.execute(text("SET LOCAL plan_cache_mode = force_generic_plan"))
+            first = enqueue()
+            assert first.created
+            assert enqueue() == EnqueueResult(job_id=first.job_id, created=False)
+
+            lease = repository.claim(queue="ingestion", worker_id=_worker_id())
+            assert lease is not None and lease.job_id == first.job_id
+            assert enqueue() == EnqueueResult(job_id=first.job_id, created=False)
+            repository.succeed(lease)
+
+            replacement = enqueue()
+            assert replacement.created and replacement.job_id != first.job_id
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT EXISTS (SELECT FROM pg_prepared_statements "
+                        "WHERE generic_plans > 0 AND statement LIKE :pattern)"
+                    ),
+                    {"pattern": "INSERT INTO primary_signal.jobs%ON CONFLICT%"},
+                ).scalar_one()
+                is True
+            )
+        finally:
+            driver.prepare_threshold = threshold
             transaction.rollback()
 
 
