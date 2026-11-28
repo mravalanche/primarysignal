@@ -40,6 +40,16 @@ denial from an unavailable service. Permitted synthetic DNS and HTTP exercise
 the real retriever's resolution, address validation and pinned transport, then
 the feed/article handlers and searchable inventory.
 
+Before running the workers, and again after managed restart, the runner starts
+a one-off readiness probe in each processor's Compose service profile. Each
+probe authenticates as the expected fixture login, verifies the database in a
+read-only transaction, and checks the exact retriever capability for its queue.
+Either failed check stops the smoke before further worker activity. The probe
+returns a fixed readiness flag and leaves the job queue untouched. Its evidence
+covers dependency readiness through the rendered fixture profiles. Separate
+processor-side traffic enforcement checks remain open. The disposable Docker
+smoke passed on 2026-11-28 with both probes and managed restart.
+
 ## Limits
 
 Namespace-local routing verifies enforcement and RPC/data flow without making

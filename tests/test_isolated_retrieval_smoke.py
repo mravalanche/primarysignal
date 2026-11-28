@@ -3,14 +3,21 @@
 
 import json
 import os
+import sys
 from collections.abc import Callable
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import MagicMock
 
 import pytest
 from scripts import smoke_isolated_retrieval as smoke
 from scripts.isolated_retrieval_fixture import IsolatedRetrievalFixture
+
+from primary_signal import db
+from primary_signal.retrieval import client
+from primary_signal.retrieval.fixture_rpc import FIXTURE_RPC_ORIGIN
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 IDENTIFIER = "1" * 64
@@ -33,6 +40,8 @@ def fixture(tmp_path: Path) -> IsolatedRetrievalFixture:
             network_names=smoke.NETWORKS,
             database_name="synthetic_boundary_test",
             migration_role="synthetic_migration_test",
+            feed_role="synthetic_feed_test",
+            article_role="synthetic_article_test",
         ),
     )
 
@@ -454,25 +463,104 @@ def test_null_unpublished_ports_are_safe(monkeypatch: pytest.MonkeyPatch, tmp_pa
 
 
 def test_embedded_processor_and_probe_programs_compile() -> None:
-    for name in ("DATABASE_PROBE", "RAW_PROBE", "RPC_PROBE"):
+    for name in ("DATABASE_PROBE", "RAW_PROBE", "RPC_PROBE", "PROCESSOR_READINESS_PROBE"):
         compile(getattr(smoke, name), name, "exec")
 
 
-def test_readiness_runs_in_processor_namespace_without_claiming(
+def test_readiness_runs_in_each_processor_profile_without_claiming(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    captured: list[tuple[str, ...]] = []
+    captured: list[tuple[tuple[str, ...], dict[str, Any]]] = []
 
-    def compose(_fixture: Any, *args: str, **_kwargs: Any) -> str:
-        captured.append(args)
-        compile(args[-1], "readiness", "exec")
-        return ""
+    def compose(_fixture: Any, *args: str, **kwargs: Any) -> str:
+        captured.append((args, json.loads(kwargs["input_text"])))
+        return '{"ready": true}'
 
     monkeypatch.setattr(smoke, "_compose", compose)
-    smoke._ready(fixture(tmp_path))
-    assert captured[0][0:6] == ("run", "--rm", "--no-deps", "-T", "feed_processor", "python")
-    assert "require_ready" in captured[0][-1]
-    assert "claim" not in captured[0][-1]
+    f = fixture(tmp_path)
+    smoke._ready(f)
+    assert captured == [
+        (
+            (
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                service,
+                "python",
+                "-c",
+                smoke.PROCESSOR_READINESS_PROBE,
+            ),
+            {"database": f.database_name, "role": role, "capability": capability},
+        )
+        for service, role, capability in (
+            ("feed_processor", f.feed_role, "feeds.fetch"),
+            ("article_processor", f.article_role, "articles.fetch"),
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "output", ['{"ready": 1}', '{"ready": false}', '{"ready": true, "extra": 1}']
+)
+def test_missing_exact_readiness_stops_before_the_second_worker_probe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, output: str
+) -> None:
+    compose = MagicMock(return_value=output)
+    monkeypatch.setattr(smoke, "_compose", compose)
+    with pytest.raises(smoke.SmokeFailure, match="processor dependency readiness"):
+        smoke._ready(fixture(tmp_path))
+    assert compose.call_count == 1
+
+
+@pytest.mark.parametrize("failure", [None, "role", "database", "connect", "retriever"])
+def test_packaged_processor_dependency_probe_is_read_only_and_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failure: str | None
+) -> None:
+    expected = {
+        "database": "synthetic_database_test",
+        "role": "synthetic_feed_test",
+        "capability": "feeds.fetch",
+    }
+    settings = SimpleNamespace(
+        expected_role="wrong_role" if failure == "role" else expected["role"]
+    )
+    new_engine, new_client = MagicMock(), MagicMock()
+    engine = new_engine.return_value
+    connection = engine.connect.return_value.__enter__.return_value
+    connection.execute.return_value.scalar_one.return_value = (
+        "wrong_database_test" if failure == "database" else expected["database"]
+    )
+    if failure == "connect":
+        engine.connect.side_effect = RuntimeError("private connection details")
+    rpc = new_client.return_value.__enter__.return_value
+    if failure == "retriever":
+        rpc.require_ready.side_effect = RuntimeError("private RPC details")
+
+    def load_settings(**_kwargs: Any) -> SimpleNamespace:
+        return settings
+
+    monkeypatch.setattr(sys, "stdin", StringIO(json.dumps(expected)))
+    monkeypatch.setattr(db, "DatabaseSettings", load_settings)
+    monkeypatch.setattr(db, "create_database_engine", new_engine)
+    monkeypatch.setattr(client, "RetrieverClient", new_client)
+    code = compile(smoke.PROCESSOR_READINESS_PROBE, "readiness", "exec")
+
+    if failure is None:
+        exec(code)  # noqa: S102 - execute the fixed packaged probe against in-memory doubles.
+        assert json.loads(capsys.readouterr().out) == {"ready": True}
+        connection.exec_driver_sql.assert_called_once_with("SET TRANSACTION READ ONLY")
+        assert str(connection.execute.call_args.args[0]) == "SELECT current_database()"
+        new_client.assert_called_once_with(FIXTURE_RPC_ORIGIN)
+        rpc.require_ready.assert_called_once_with(expected["capability"])
+        engine.dispose.assert_called_once_with()
+    else:
+        with pytest.raises(SystemExit) as stopped:
+            exec(code)  # noqa: S102 - execute the fixed packaged probe against in-memory doubles.
+        assert stopped.value.code == 1
+        assert capsys.readouterr() == ("", "")
+        if failure != "retriever":
+            new_client.assert_not_called()
 
 
 @pytest.mark.parametrize("capability", ["NET_ADMIN", "CAP_NET_ADMIN"])
