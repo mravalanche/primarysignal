@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import Engine
 
 from primary_signal.db import DatabaseSettings
+from primary_signal.db.engine import UnexpectedDatabaseRoleError
 from primary_signal.entrypoints import migrate, processor, retriever, scheduler, web
 from primary_signal.ingestion.feed_handler import FeedFetchError
 from primary_signal.retrieval.protocol import ARTICLE_FETCH_CAPABILITY, FEED_FETCH_CAPABILITY
@@ -104,6 +105,8 @@ def test_processor_entrypoint_binds_selected_queue(
         retriever_client.require_ready.assert_called_once_with(
             FEED_FETCH_CAPABILITY if queue_name == "ingestion" else ARTICLE_FETCH_CAPABILITY
         )
+        engine.connect.assert_called_once_with()
+        engine.connect.return_value.__exit__.assert_called_once_with(None, None, None)
         captured["binding"] = queue_name
         return handlers
 
@@ -213,8 +216,61 @@ def test_processor_readiness_failure_prevents_handler_binding_and_queue_runtime(
     feed_handlers.assert_not_called()
     article_handlers.assert_not_called()
     runtime.assert_not_called()
+    engine.connect.assert_not_called()
     client.__exit__.assert_called_once()
     engine.dispose.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("queue_name", "capability"),
+    [("ingestion", FEED_FETCH_CAPABILITY), ("retrieval", ARTICLE_FETCH_CAPABILITY)],
+)
+def test_processor_database_identity_failure_prevents_handler_binding_and_queue_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    queue_name: str,
+    capability: str,
+) -> None:
+    from unittest.mock import MagicMock
+
+    engine = MagicMock(spec=Engine)
+    engine.connect.side_effect = UnexpectedDatabaseRoleError("synthetic role mismatch")
+    client = MagicMock()
+    client.__enter__.return_value = client
+    runtime = MagicMock()
+    feed_handlers, article_handlers = MagicMock(), MagicMock()
+    monkeypatch.setenv("PRIMARY_SIGNAL_ENVIRONMENT", "test")
+    monkeypatch.setattr(processor, "processor_database_settings", lambda: object())
+    monkeypatch.setattr(processor, "create_database_engine", MagicMock(return_value=engine))
+    monkeypatch.setattr(processor, "RetrieverClient", MagicMock(return_value=client))
+    monkeypatch.setattr(processor, "run_with_engine", runtime)
+    monkeypatch.setattr(processor, "build_feed_poll_handlers", feed_handlers)
+    monkeypatch.setattr(processor, "build_article_retrieval_handlers", article_handlers)
+
+    with pytest.raises(SystemExit) as raised:
+        processor.main(
+            [
+                "--once",
+                "--queue",
+                queue_name,
+                "--retriever-origin",
+                "http://192.0.2.10:8765",
+                "--allow-fixture-rpc",
+            ]
+        )
+
+    assert raised.value.code == 1
+    client.require_ready.assert_called_once_with(capability)
+    engine.connect.assert_called_once_with()
+    feed_handlers.assert_not_called()
+    article_handlers.assert_not_called()
+    runtime.assert_not_called()
+    client.__exit__.assert_called_once()
+    engine.dispose.assert_called_once()
+    stderr = capsys.readouterr().err
+    assert '"event":"processor.failed"' in stderr
+    assert '"event":"processor.started"' not in stderr
+    assert "synthetic role mismatch" not in stderr
 
 
 def test_web_entrypoint_runs_selected_surface(monkeypatch: pytest.MonkeyPatch) -> None:

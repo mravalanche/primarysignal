@@ -295,6 +295,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                     error_code=error.code,
                 )
                 raise
+            # Engine creation is lazy. Complete the role check on checkout
+            # before binding handlers or starting queue recovery.
+            with engine.connect():
+                pass
             handlers = (
                 build_feed_poll_handlers(engine, retriever)
                 if args.queue == "ingestion"
