@@ -32,7 +32,7 @@ class StrictModel(BaseModel):
 
 
 class Selection(StrictModel):
-    kind: Literal["synthetic", "public_reference"]
+    kind: Literal["synthetic", "public_pilot", "public_reference"]
     window_start: date
     window_end: date
     random_seed: int = Field(ge=0)
@@ -173,6 +173,11 @@ class Corpus(StrictModel):
     def references(self) -> Corpus:
         if self.selection.kind == "public_reference" and not self.selection.frozen:
             raise ValueError("public reference split must be frozen before evaluation")
+        if self.selection.kind == "public_pilot" and (
+            not self.selection.frozen
+            or any(article.split != "development" for article in self.articles)
+        ):
+            raise ValueError("public pilot must be frozen and development-only")
         articles = {article.id: article for article in self.articles}
         if len(articles) != len(self.articles):
             raise ValueError("duplicate article ID")
@@ -250,12 +255,18 @@ def load_corpus(path: Path) -> Corpus:
     return Corpus.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def evaluate(corpus: Corpus, predictions: Predictions) -> dict[str, Metrics]:
+def evaluate(
+    corpus: Corpus, predictions: Predictions, *, split: Split | None = None
+) -> dict[str, Metrics]:
     if predictions.corpus_id != corpus.corpus_id:
         raise ValueError("prediction corpus_id does not match manifest")
-    article_ids = {article.id for article in corpus.articles}
+    article_ids = {
+        article.id for article in corpus.articles if split is None or article.split == split
+    }
     if predictions.assignments.keys() != article_ids:
-        raise ValueError("predictions must assign each corpus article exactly once")
+        if split is None:
+            raise ValueError("predictions must assign each corpus article exactly once")
+        raise ValueError(f"predictions must assign each {split} article exactly once")
     if any(not cluster_id for cluster_id in predictions.assignments.values()):
         raise ValueError("predicted cluster IDs cannot be empty")
     truth = {article_id: story.id for story in corpus.stories for article_id in story.article_ids}
@@ -266,8 +277,8 @@ def evaluate(corpus: Corpus, predictions: Predictions) -> dict[str, Metrics]:
         frozenset((pair.left_article_id, pair.right_article_id)) for pair in corpus.non_merges
     }
     results: dict[str, Metrics] = {}
-    for split in ("development", "blind_acceptance"):
-        members = sorted(article.id for article in corpus.articles if article.split == split)
+    for scored_split in ("development", "blind_acceptance") if split is None else (split,):
+        members = sorted(article.id for article in corpus.articles if article.split == scored_split)
         tp = fp = fn = 0
         false_joins: list[FalseJoin] = []
         for left, right in combinations(members, 2):
@@ -285,7 +296,7 @@ def evaluate(corpus: Corpus, predictions: Predictions) -> dict[str, Metrics]:
                 )
             elif same_expected:
                 fn += 1
-        results[split] = {
+        results[scored_split] = {
             "precision": tp / (tp + fp) if tp + fp else None,
             "recall": tp / (tp + fn) if tp + fn else None,
             "true_pairs": tp,

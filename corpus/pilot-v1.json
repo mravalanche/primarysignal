@@ -1,0 +1,829 @@
+{
+  "schema_version": 1,
+  "corpus_id": "public-development-pilot-v1",
+  "revision_note": "Two independent agent label passes reconciled against public sources. Development only. Publication dates have day-level precision. Human editorial sign-off is pending.",
+  "selection": {
+    "kind": "public_pilot",
+    "window_start": "2026-07-20",
+    "window_end": "2026-10-04",
+    "random_seed": 20261009,
+    "frozen": true
+  },
+  "articles": [
+    {
+      "id": "P01",
+      "split": "development",
+      "url": "https://www.ncsc.gov.uk/news/uk-allies-expose-spyware-iranian-state-actors-target-dissidents-activists-journalists",
+      "publisher": "UK National Cyber Security Centre",
+      "ownership_group": "UK government",
+      "source_category": "national_authority",
+      "published_at": "2026-09-15T00:00:00Z",
+      "title": "UK and allies expose spyware used by Iranian state actors to target dissidents, activists and journalists"
+    },
+    {
+      "id": "P02",
+      "split": "development",
+      "url": "https://cert.europa.eu/publications/security-advisories/2026-014",
+      "publisher": "CERT-EU",
+      "ownership_group": "EU institutions",
+      "source_category": "national_authority",
+      "published_at": "2026-09-27T00:00:00Z",
+      "title": "Critical Vulnerabilities in Citrix NetScaler ADC and Gateway"
+    },
+    {
+      "id": "P03",
+      "split": "development",
+      "url": "https://www.enisa.europa.eu/news/the-cra-single-reporting-platform-is-launched",
+      "publisher": "ENISA",
+      "ownership_group": "EU institutions",
+      "source_category": "standards_policy_government",
+      "published_at": "2026-09-11T00:00:00Z",
+      "title": "The CRA Single Reporting Platform is launched"
+    },
+    {
+      "id": "P04",
+      "split": "development",
+      "url": "https://blog.cloudflare.com/containers-cross-tenant-vulnerability/",
+      "publisher": "Cloudflare",
+      "ownership_group": "Cloudflare",
+      "source_category": "affected_organisation_statement",
+      "published_at": "2026-09-24T00:00:00Z",
+      "title": "How Cloudflare addressed a cross-tenant data exposure vulnerability in Containers"
+    },
+    {
+      "id": "P06",
+      "split": "development",
+      "url": "https://github.blog/changelog/2026-09-09-block-pull-requests-with-exposed-secrets-from-merging/",
+      "publisher": "GitHub Changelog",
+      "ownership_group": "Microsoft",
+      "source_category": "vendor_notice",
+      "published_at": "2026-09-09T00:00:00Z",
+      "title": "Block pull requests with exposed secrets from merging"
+    },
+    {
+      "id": "P07",
+      "split": "development",
+      "url": "https://www.eset.com/blog/en/research/beware-sparrowock-backdoor-bites-commands-catch/",
+      "publisher": "ESET Research",
+      "ownership_group": "ESET",
+      "source_category": "independent_research",
+      "published_at": "2026-09-17T00:00:00Z",
+      "title": "Beware the SparroWock: The backdoor that bites, the commands that catch"
+    },
+    {
+      "id": "B01",
+      "split": "development",
+      "url": "https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/",
+      "publisher": "Unit 42",
+      "ownership_group": "Palo Alto Networks",
+      "source_category": "independent_research",
+      "published_at": "2026-08-06T00:00:00Z",
+      "title": "ChainDrop: Inside a Self-Propagating npm Worm"
+    },
+    {
+      "id": "B05",
+      "split": "development",
+      "url": "https://cert.europa.eu/publications/security-advisories/2026-013",
+      "publisher": "CERT-EU",
+      "ownership_group": "EU institutions",
+      "source_category": "national_authority",
+      "published_at": "2026-09-22T00:00:00Z",
+      "title": "Critical Vulnerability in F5 BIG-IP APM"
+    },
+    {
+      "id": "B06",
+      "split": "development",
+      "url": "https://cert.europa.eu/publications/security-advisories/2026-012",
+      "publisher": "CERT-EU",
+      "ownership_group": "EU institutions",
+      "source_category": "national_authority",
+      "published_at": "2026-09-10T00:00:00Z",
+      "title": "Critical Vulnerabilities in Check Point Products"
+    },
+    {
+      "id": "B08",
+      "split": "development",
+      "url": "https://github.blog/security/supply-chain-security/disrupting-supply-chain-attacks-on-npm-and-github-actions/",
+      "publisher": "The GitHub Blog",
+      "ownership_group": "Microsoft",
+      "source_category": "vendor_notice",
+      "published_at": "2026-07-28T00:00:00Z",
+      "title": "Disrupting supply chain attacks on npm and GitHub Actions"
+    },
+    {
+      "id": "B09",
+      "split": "development",
+      "url": "https://github.blog/changelog/2026-09-22-security-improvements-for-ssh/",
+      "publisher": "GitHub Changelog",
+      "ownership_group": "Microsoft",
+      "source_category": "vendor_notice",
+      "published_at": "2026-09-22T00:00:00Z",
+      "title": "Security improvements for SSH"
+    },
+    {
+      "id": "B10",
+      "split": "development",
+      "url": "https://blog.mozilla.org/security/2026/08/10/updated-gpg-key-for-signing-firefox-and-thunderbird-releases/",
+      "publisher": "Mozilla Security Blog",
+      "ownership_group": "Mozilla",
+      "source_category": "affected_organisation_statement",
+      "published_at": "2026-08-10T00:00:00Z",
+      "title": "Updated GPG key for signing Firefox and Thunderbird Releases"
+    },
+    {
+      "id": "B11",
+      "split": "development",
+      "url": "https://www.bleepingcomputer.com/news/security/f5-warns-of-big-ip-apm-remote-code-execution-zero-day-exploited-in-attacks/",
+      "publisher": "BleepingComputer",
+      "ownership_group": "BleepingComputer",
+      "source_category": "cyber_newsroom",
+      "published_at": "2026-09-23T00:00:00Z",
+      "title": "F5 patches BIG-IP APM zero-day flaw exploited in RCE attacks"
+    },
+    {
+      "id": "B12",
+      "split": "development",
+      "url": "https://www.bleepingcomputer.com/news/security/citrix-admins-warned-to-shut-down-netscalers-over-2-exploited-zero-days/",
+      "publisher": "BleepingComputer",
+      "ownership_group": "BleepingComputer",
+      "source_category": "cyber_newsroom",
+      "published_at": "2026-09-27T00:00:00Z",
+      "title": "Citrix confirms two NetScaler RCE zero-days exploited in attacks"
+    },
+    {
+      "id": "B15",
+      "split": "development",
+      "url": "https://www.theguardian.com/uk-news/2026/sep/25/cyber-attack-dyfed-powys-police-may-accessed-staff-information",
+      "publisher": "The Guardian",
+      "ownership_group": "Guardian Media Group",
+      "source_category": "general_newsroom",
+      "published_at": "2026-09-25T00:00:00Z",
+      "title": "Cyber-attack on Dyfed-Powys police ‘may have accessed staff information’"
+    }
+  ],
+  "stories": [
+    {
+      "id": "ncsc-joint-warning",
+      "split": "development",
+      "article_ids": [
+        "P01"
+      ],
+      "representative_article_id": "P01",
+      "primary_source_article_id": "P01",
+      "primary_source_reason": "The NCSC announced an advisory that it co-issued with partner authorities.",
+      "primary_topic": "Threat Activity & Incidents",
+      "secondary_topics": [],
+      "story_type": "News",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "UK National Cyber Security Centre"
+        },
+        {
+          "kind": "actor",
+          "name": "Iranian state actors"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Primary Source",
+          "source_article_id": "P01",
+          "evidence_ref": "The NCSC announcement identifies the NCSC as a co-author of the joint advisory.",
+          "scope": "The joint warning and announcement.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": true,
+        "reason": "The UK's National Cyber Security Centre co-issued the warning."
+      },
+      "material_updates": [],
+      "uncertainty": null,
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Kept News because the NCSC page is the announcement of its joint advisory. The linked advisory is a separate document."
+    },
+    {
+      "id": "citrix-netscaler-advisory",
+      "split": "development",
+      "article_ids": [
+        "P02",
+        "B12"
+      ],
+      "representative_article_id": "P02",
+      "primary_source_article_id": "P02",
+      "primary_source_reason": "CERT-EU provides a scoped authority advisory within the pilot and attributes original confirmation to Citrix.",
+      "primary_topic": "Vulnerabilities & Exploitation",
+      "secondary_topics": [],
+      "story_type": "Advisory",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "Citrix"
+        },
+        {
+          "kind": "product",
+          "name": "NetScaler ADC and Gateway"
+        },
+        {
+          "kind": "cve",
+          "name": "CVE-2026-88771"
+        },
+        {
+          "kind": "cve",
+          "name": "CVE-2026-88772"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Official Advisory",
+          "source_article_id": "P02",
+          "evidence_ref": "CERT-EU advisory 2026-014.",
+          "scope": "The September 27 NetScaler advisory.",
+          "decision_route": "automatic",
+          "uncertain": false
+        },
+        {
+          "name": "Active Exploitation",
+          "source_article_id": "P02",
+          "evidence_ref": "CERT-EU identifies two issues and explicitly reports vendor-confirmed exploitation in its summary and issue descriptions.",
+          "scope": "CVE-2026-88771 and CVE-2026-88772 only.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": false,
+        "reason": "The selected evidence establishes no direct UK nexus."
+      },
+      "material_updates": [
+        {
+          "article_id": "B12",
+          "change": "The newsroom marked the same article as revised to include official Citrix confirmation."
+        }
+      ],
+      "uncertainty": "The underlying Citrix bulletin is outside the sample. The wider advisory covers additional issues beyond the two exploitation claims.",
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Both passes grouped these articles. Kept CERT-EU as representative for scope and added its two exact identifiers. The newsroom explicitly marked a revision; no article-to-article chronology is inferred."
+    },
+    {
+      "id": "enisa-reporting-platform",
+      "split": "development",
+      "article_ids": [
+        "P03"
+      ],
+      "representative_article_id": "P03",
+      "primary_source_article_id": "P03",
+      "primary_source_reason": "ENISA operates the platform and announced the initial deployment.",
+      "primary_topic": "Policy & Strategy",
+      "secondary_topics": [],
+      "story_type": "News",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "ENISA"
+        },
+        {
+          "kind": "technology",
+          "name": "Single Reporting Platform"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Primary Source",
+          "source_article_id": "P03",
+          "evidence_ref": "ENISA press release on initial operational deployment.",
+          "scope": "Launch of the initial Cyber Resilience Act reporting platform.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": false,
+        "reason": "The selected evidence establishes no direct UK nexus."
+      },
+      "material_updates": [],
+      "uncertainty": "The press release describes reporting obligations for the EU market. The sample does not establish a UK-specific consequence.",
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Both passes agreed on the EU policy event. The source identifies ENISA as developer and operator. UK-specific impact is unverified."
+    },
+    {
+      "id": "cloudflare-containers-disclosure",
+      "split": "development",
+      "article_ids": [
+        "P04"
+      ],
+      "representative_article_id": "P04",
+      "primary_source_article_id": "P04",
+      "primary_source_reason": "The affected service provider describes the remediation in collaboration with the original reporting team.",
+      "primary_topic": "Vulnerabilities & Exploitation",
+      "secondary_topics": [],
+      "story_type": "Advisory",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "Cloudflare"
+        },
+        {
+          "kind": "product",
+          "name": "Cloudflare Containers"
+        },
+        {
+          "kind": "product",
+          "name": "Cloudflare Sandboxes"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Primary Source",
+          "source_article_id": "P04",
+          "evidence_ref": "Cloudflare remediation disclosure and attribution to the reporting researcher and team.",
+          "scope": "Cloudflare's remediation and stated findings.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": false,
+        "reason": "The selected evidence establishes no direct UK nexus."
+      },
+      "material_updates": [],
+      "uncertainty": "Cloudflare reports no evidence of customer data compromise. This is a scoped observation from the provider, not categorical proof of no access.",
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Both passes agreed on the first-party disclosure. Cloudflare names Sandboxes in addition to Containers and limits the customer-data statement to the evidence it found."
+    },
+    {
+      "id": "github-secret-scanning-rule",
+      "split": "development",
+      "article_ids": [
+        "P06"
+      ],
+      "representative_article_id": "P06",
+      "primary_source_article_id": "P06",
+      "primary_source_reason": "The platform operator announced its own secret-scanning rule.",
+      "primary_topic": "Security Engineering",
+      "secondary_topics": [],
+      "story_type": "News",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "GitHub"
+        },
+        {
+          "kind": "technology",
+          "name": "Secret scanning"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Primary Source",
+          "source_article_id": "P06",
+          "evidence_ref": "GitHub Changelog description of the new repository ruleset option.",
+          "scope": "The merge-blocking rule for newly introduced secret-scanning alerts.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": false,
+        "reason": "The selected evidence establishes no direct UK nexus."
+      },
+      "material_updates": [],
+      "uncertainty": null,
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Both passes agreed on the first-party defensive control announcement. GitHub describes an opt-in ruleset option, so the evidence does not support default enforcement."
+    },
+    {
+      "id": "eset-famoussparrow-research",
+      "split": "development",
+      "article_ids": [
+        "P07"
+      ],
+      "representative_article_id": "P07",
+      "primary_source_article_id": "P07",
+      "primary_source_reason": "ESET is the original research publisher for the reported observations.",
+      "primary_topic": "Threat Activity & Incidents",
+      "secondary_topics": [],
+      "story_type": "Research",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "ESET"
+        },
+        {
+          "kind": "actor",
+          "name": "FamousSparrow"
+        },
+        {
+          "kind": "technology",
+          "name": "SparroWocky"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Primary Source",
+          "source_article_id": "P07",
+          "evidence_ref": "ESET authors' account of their FamousSparrow and SparroWocky findings.",
+          "scope": "ESET's attributed research findings.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": false,
+        "reason": "The selected evidence establishes no direct UK nexus."
+      },
+      "material_updates": [],
+      "uncertainty": "The pilot contains one original research source and no independent corroboration of its wider attribution.",
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "The second pass favoured Research & Tools. The article's central development is ESET's reporting about a named actor's activity, so Threat Activity & Incidents is primary and Research is the story type."
+    },
+    {
+      "id": "unit42-chaindrop-research",
+      "split": "development",
+      "article_ids": [
+        "B01"
+      ],
+      "representative_article_id": "B01",
+      "primary_source_article_id": "B01",
+      "primary_source_reason": "Unit 42 identifies its own observations in the named supply-chain campaign.",
+      "primary_topic": "Threat Activity & Incidents",
+      "secondary_topics": [],
+      "story_type": "Research",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "Unit 42"
+        },
+        {
+          "kind": "technology",
+          "name": "npm"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Primary Source",
+          "source_article_id": "B01",
+          "evidence_ref": "Unit 42 executive summary identifies original observations of ChainDrop.",
+          "scope": "Unit 42's attributed ChainDrop observations.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": false,
+        "reason": "The selected evidence establishes no direct UK nexus."
+      },
+      "material_updates": [],
+      "uncertainty": "Unit 42 reports its own observations. Its research index confirms the original publication day, and later edits are outside this label.",
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "The second pass favoured Research & Tools. Unit 42 describes observed activity in a named campaign, so Threat Activity & Incidents is primary and Research is the story type."
+    },
+    {
+      "id": "f5-big-ip-apm-advisory",
+      "split": "development",
+      "article_ids": [
+        "B05",
+        "B11"
+      ],
+      "representative_article_id": "B05",
+      "primary_source_article_id": "B05",
+      "primary_source_reason": "CERT-EU provides an authority advisory about the same issue and cites the F5 vendor notice, which is outside the pilot.",
+      "primary_topic": "Vulnerabilities & Exploitation",
+      "secondary_topics": [],
+      "story_type": "Advisory",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "F5"
+        },
+        {
+          "kind": "product",
+          "name": "BIG-IP APM"
+        },
+        {
+          "kind": "cve",
+          "name": "CVE-2026-94127"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Official Advisory",
+          "source_article_id": "B05",
+          "evidence_ref": "CERT-EU advisory 2026-013.",
+          "scope": "The September 22 BIG-IP APM advisory.",
+          "decision_route": "automatic",
+          "uncertain": false
+        },
+        {
+          "name": "Active Exploitation",
+          "source_article_id": "B05",
+          "evidence_ref": "CERT-EU summary explicitly states that the vendor confirmed exploitation and identifies the issue in its advisory.",
+          "scope": "CVE-2026-94127.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": false,
+        "reason": "The selected evidence establishes no direct UK nexus."
+      },
+      "material_updates": [],
+      "uncertainty": "The pilot contains the authority notice and subsequent news coverage. The original F5 vendor bulletin is outside the sample.",
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Both passes grouped these articles. Kept CERT-EU as representative for exact issue scope. The newsroom repeats the already-announced patch and exploitation assertion, so no separate material update is recorded."
+    },
+    {
+      "id": "check-point-advisory",
+      "split": "development",
+      "article_ids": [
+        "B06"
+      ],
+      "representative_article_id": "B06",
+      "primary_source_article_id": "B06",
+      "primary_source_reason": "CERT-EU published the only curated advisory included for this story and attributes the updates to Check Point.",
+      "primary_topic": "Vulnerabilities & Exploitation",
+      "secondary_topics": [],
+      "story_type": "Advisory",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "Check Point"
+        },
+        {
+          "kind": "product",
+          "name": "Check Point Security Gateway"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Official Advisory",
+          "source_article_id": "B06",
+          "evidence_ref": "CERT-EU advisory 2026-012.",
+          "scope": "The September 10 advisory on Check Point products.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": false,
+        "reason": "The selected evidence establishes no direct UK nexus."
+      },
+      "material_updates": [],
+      "uncertainty": "The two underlying vendor notices are outside the sample.",
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Both passes agreed on the advisory. The CERT-EU document supports the advisory signal. No exploitation signal is assigned."
+    },
+    {
+      "id": "github-npm-actions-hardening",
+      "split": "development",
+      "article_ids": [
+        "B08"
+      ],
+      "representative_article_id": "B08",
+      "primary_source_article_id": "B08",
+      "primary_source_reason": "GitHub describes controls that its teams implemented across npm and GitHub Actions.",
+      "primary_topic": "Security Engineering",
+      "secondary_topics": [],
+      "story_type": "Analysis",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "GitHub"
+        },
+        {
+          "kind": "technology",
+          "name": "npm"
+        },
+        {
+          "kind": "product",
+          "name": "GitHub Actions"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Primary Source",
+          "source_article_id": "B08",
+          "evidence_ref": "GitHub's July 28 engineering post describes first-party implementation changes.",
+          "scope": "The defensive changes described by GitHub.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": false,
+        "reason": "The selected evidence establishes no direct UK nexus."
+      },
+      "material_updates": [],
+      "uncertainty": null,
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Both passes agreed on the primary topic. The source describes already shipped controls. Threat activity is context, so the secondary topic is omitted."
+    },
+    {
+      "id": "github-ssh-changelog",
+      "split": "development",
+      "article_ids": [
+        "B09"
+      ],
+      "representative_article_id": "B09",
+      "primary_source_article_id": "B09",
+      "primary_source_reason": "GitHub announced planned SSH changes for its own service.",
+      "primary_topic": "Security Engineering",
+      "secondary_topics": [],
+      "story_type": "News",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "GitHub"
+        },
+        {
+          "kind": "technology",
+          "name": "SSH"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Primary Source",
+          "source_article_id": "B09",
+          "evidence_ref": "GitHub Changelog entry and its publication banner.",
+          "scope": "Original announcement only.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": false,
+        "reason": "The selected evidence establishes no direct UK nexus."
+      },
+      "material_updates": [],
+      "uncertainty": "The source now marks the changelog entry retired. Its original plans cannot establish the current SSH requirements.",
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Both passes agreed on the original announcement. The current source banner labels it retired, so it is unavailable as evidence of present rollout or requirements."
+    },
+    {
+      "id": "mozilla-release-signing",
+      "split": "development",
+      "article_ids": [
+        "B10"
+      ],
+      "representative_article_id": "B10",
+      "primary_source_article_id": "B10",
+      "primary_source_reason": "Mozilla describes its own signing-key incident, assessment and corrective action.",
+      "primary_topic": "Security Engineering",
+      "secondary_topics": [
+        "Threat Activity & Incidents"
+      ],
+      "story_type": "News",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "Mozilla"
+        },
+        {
+          "kind": "product",
+          "name": "Firefox"
+        },
+        {
+          "kind": "product",
+          "name": "Thunderbird"
+        },
+        {
+          "kind": "technology",
+          "name": "GPG"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Primary Source",
+          "source_article_id": "B10",
+          "evidence_ref": "Mozilla Security Blog describes the key rotation and the limits of its review.",
+          "scope": "The signing-subkey replacement and Mozilla's own assessment.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": false,
+        "reason": "The selected evidence establishes no direct UK nexus."
+      },
+      "material_updates": [],
+      "uncertainty": "The stated review found no evidence of unauthorized key access. It does not confirm malicious use.",
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Both passes agreed on the key update. The source adds a first-party account of inadvertent key exposure and revocation, supporting the incident secondary topic within that limited scope."
+    },
+    {
+      "id": "dyfed-powys-report",
+      "split": "development",
+      "article_ids": [
+        "B15"
+      ],
+      "representative_article_id": "B15",
+      "primary_source_article_id": "B15",
+      "primary_source_reason": "This is the only in-sample report and quotes the affected police force. The news outlet is the representative, and its quoted party is the source of the claims.",
+      "primary_topic": "Threat Activity & Incidents",
+      "secondary_topics": [],
+      "story_type": "Incident",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "Dyfed-Powys Police"
+        },
+        {
+          "kind": "sector",
+          "name": "Policing"
+        }
+      ],
+      "signals": [],
+      "uk_relevance": {
+        "applies": true,
+        "reason": "The affected force serves an area of Wales."
+      },
+      "material_updates": [],
+      "uncertainty": "The Guardian attributed the account to the force. The force was investigating possible staff-information access. There is no direct official channel in the pilot.",
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Both passes agreed on the UK incident and qualified access wording. The reporter quotes the force, but the only included article is secondary reporting. Confirmed Incident and Developing remain unassigned."
+    }
+  ],
+  "non_merges": [
+    {
+      "left_article_id": "B05",
+      "right_article_id": "P02",
+      "reason": "Similar authority language and edge-product context. F5 BIG-IP APM and Citrix NetScaler are different advisory events."
+    },
+    {
+      "left_article_id": "B05",
+      "right_article_id": "B06",
+      "reason": "Same issuing authority and recurring advisory wording, different vendors and bulletins."
+    },
+    {
+      "left_article_id": "B11",
+      "right_article_id": "B12",
+      "reason": "The same newsroom reports two vulnerability disclosures about different products and identifiers."
+    },
+    {
+      "left_article_id": "B01",
+      "right_article_id": "B08",
+      "reason": "Both cover npm supply-chain security, but the observed ChainDrop activity is a separate development from GitHub's earlier defensive changes."
+    },
+    {
+      "left_article_id": "P06",
+      "right_article_id": "B08",
+      "reason": "Platform-owner and supply-chain context overlap. A new merge rule in September is separate from the July package and Actions hardening review."
+    },
+    {
+      "left_article_id": "P06",
+      "right_article_id": "B09",
+      "reason": "Both are GitHub security changelog announcements but cover different platform changes."
+    },
+    {
+      "left_article_id": "B09",
+      "right_article_id": "B10",
+      "reason": "Both announce changes involving cryptographic controls, but GitHub SSH configuration and Mozilla release signing are distinct changes."
+    },
+    {
+      "left_article_id": "P01",
+      "right_article_id": "P07",
+      "reason": "Both concern attributed threat activity. The joint NCSC spyware warning and ESET's named research findings concern separate events."
+    }
+  ],
+  "uncertain_pairs": []
+}
