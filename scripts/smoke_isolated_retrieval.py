@@ -50,13 +50,30 @@ SOURCE_ID = "10000000-0000-4000-8000-000000000001"
 FEED_ID = "10000000-0000-4000-8000-000000000002"
 JOB_ID = "10000000-0000-4000-8000-000000000003"
 _live_output = False
-FAILURE_CATEGORIES = ("fetch", "content", "provenance", "search", "selection", "unexpected")
+FEED_FAILURE_CATEGORIES = ("feed_evidence", "feed_retrieval", "feed_parse", "feed_no_discovery")
+FAILURE_CATEGORIES = (
+    *FEED_FAILURE_CATEGORIES,
+    "fetch",
+    "fetch_http_status",
+    "fetch_dependency",
+    "fetch_policy",
+    "fetch_extraction",
+    "content",
+    "provenance",
+    "search",
+    "selection",
+    "unexpected",
+)
 
 
 class LiveProofFailure(SmokeFailure):
     def __init__(self, category: str) -> None:
         self.category = category if category in FAILURE_CATEGORIES else "unexpected"
         super().__init__("private live proof failed")
+
+
+class WorkerExitFailure(SmokeFailure):
+    """A verified worker container exited with a nonzero status."""
 
 
 # Private stdin carries synthetic parameters. Only bounded booleans/counts return.
@@ -230,7 +247,29 @@ print(json.dumps(result))
 # Live URLs and extracted content stay inside the disposable database/process.
 LIVE_DATABASE_PROBE = r"""
 import json, sys
-CATEGORIES = ('fetch','content','provenance','search','selection','unexpected')
+FETCH_CATEGORIES = {
+    'fetch_http_status': {'http_status'},
+    'fetch_dependency': {'dependency_timeout', 'dependency_unavailable', 'rate_limited'},
+    'fetch_policy': {
+        'ambiguous_ip', 'authority', 'dns_answers', 'forbidden_address', 'host',
+        'https_downgrade', 'invalid_redirect', 'noncanonical_ip', 'peer_mismatch',
+        'port', 'redirect_loop', 'scheme', 'url',
+    },
+    'fetch_extraction': {
+        'empty_content', 'html_too_complex', 'invalid_body_size', 'invalid_encoding',
+        'invalid_html', 'output_too_large', 'unsupported_charset', 'unsupported_content_type',
+    },
+}
+FEED_RETRIEVAL_CODES = (
+    FETCH_CATEGORIES['fetch_http_status'] | FETCH_CATEGORIES['fetch_dependency']
+    | FETCH_CATEGORIES['fetch_policy'] | {
+        'invalid_request', 'invalid_response', 'invalid_response_body', 'invalid_response_headers',
+        'request_too_large', 'response_too_large', 'retriever_protocol',
+        'unsupported_content_encoding', 'unsupported_transfer_encoding',
+    }
+)
+FEED_CATEGORIES = ('feed_evidence', 'feed_retrieval', 'feed_parse', 'feed_no_discovery')
+CATEGORIES = (*FEED_CATEGORIES, 'fetch', *FETCH_CATEGORIES, 'content', 'provenance', 'search', 'selection', 'unexpected')
 class ProbeFailure(Exception):
     def __init__(self, category):
         self.category = category if category in CATEGORIES else 'unexpected'
@@ -271,6 +310,55 @@ try:
         return next(s for s in contexts if s['class_key']==key)
     def selected_for(key):
         return next(s for s in selected if s['class_key']==key)
+    def verify_feed(c,source):
+        fid, jid = source['feed_id'], source['feed_job_id']
+        feed_owned = c.execute(
+            select(Feed.id).where(Feed.id == fid, Feed.source_id == source['source_id'],
+                                  Feed.configured_url == source['feed_url'])
+        ).scalar_one_or_none()
+        require(feed_owned == fid, 'feed_evidence')
+        job = c.execute(
+            select(Job.status, Job.attempt_count, Job.max_attempts, Job.last_error_code)
+            .where(Job.id == jid, Job.job_type == 'feeds.poll', Job.payload_version == 1,
+                   Job.queue == 'ingestion', Job.payload == {'feed_id': str(fid)})
+        ).one_or_none()
+        require(job is not None and job.attempt_count == job.max_attempts == 1, 'feed_evidence')
+        attempts = c.execute(
+            select(JobAttempt.status, JobAttempt.attempt_number, JobAttempt.error_code)
+            .where(JobAttempt.job_id == jid)
+        ).all()
+        polls = c.execute(
+            select(FeedPollRun.id, FeedPollRun.status, FeedPollRun.feed_id, FeedPollRun.job_id,
+                   FeedPollRun.requested_url, FeedPollRun.error_code, FeedPollRun.http_status,
+                   FeedPollRun.entries_seen, FeedPollRun.entries_discovered)
+            .where((FeedPollRun.feed_id == fid) | (FeedPollRun.job_id == jid))
+        ).all()
+        require(len(attempts) == len(polls) == 1, 'feed_evidence')
+        attempt, poll = attempts[0], polls[0]
+        require(attempt.attempt_number == 1 and attempt.status == job.status and
+                poll.feed_id == fid and poll.job_id == jid and poll.requested_url == source['feed_url'] and
+                poll.error_code == attempt.error_code == job.last_error_code, 'feed_evidence')
+        if job.status == 'dead' and poll.status == 'failed':
+            require(poll.http_status is poll.entries_seen is poll.entries_discovered is None,
+                    'feed_evidence')
+            if poll.error_code == 'invalid_feed':
+                raise ProbeFailure('feed_parse')
+            if poll.error_code in FEED_RETRIEVAL_CODES:
+                raise ProbeFailure('feed_retrieval')
+        require(job.status == poll.status == 'succeeded' and poll.error_code is None and
+                poll.http_status == 200 and type(poll.entries_seen) is int and
+                type(poll.entries_discovered) is int, 'feed_evidence')
+        entries = c.execute(
+            select(func.count()).select_from(FeedEntry)
+            .where(FeedEntry.feed_id == fid, FeedEntry.first_poll_run_id == poll.id)
+        ).scalar_one()
+        require(0 <= entries == poll.entries_discovered <= poll.entries_seen, 'feed_evidence')
+        owned_articles = c.execute(
+            select(func.count()).select_from(FeedEntry).join(Article, Article.id == FeedEntry.article_id)
+            .where(FeedEntry.feed_id == fid, FeedEntry.first_poll_run_id == poll.id,
+                   Article.source_id == source['source_id'])
+        ).scalar_one()
+        require(owned_articles > 0, 'feed_no_discovery')
     def content_allowed(title,body):
         if not isinstance(body,str) or not body.strip():
             return False
@@ -279,14 +367,53 @@ try:
         headings=('access denied','just a moment','attention required','verify you are human','checking your browser','403 forbidden','forbidden','request blocked','service unavailable','consent required','sign in to continue','login required')
         prompts=('please enable javascript','enable javascript and cookies','verify you are human','checking your browser','this site requires javascript','access to this page has been denied','you have been blocked','please complete the security check','before you continue','sign in to continue','please sign in to continue','please accept cookies to continue')
         return not heading.startswith(headings) and not sample.startswith(prompts) and sample not in headings
+    def article_fetch_failure(c,source,aid,uid,jid,job,attempts):
+        # Refine the aggregate only from a single terminal attempt on the exact selected target.
+        if (
+            job.status != 'dead' or job.attempt_count != 1 or job.max_attempts != 1
+            or job.payload != {'article_id': str(aid), 'article_url_id': str(uid)}
+            or len(attempts) != 1
+        ):
+            return 'fetch'
+        attempt = attempts[0]
+        if attempt.status != 'dead' or attempt.attempt_number != 1 or attempt.error_code != job.last_error_code:
+            return 'fetch'
+        requested = c.execute(
+            select(ArticleUrl.normalized_url)
+            .join(Article, Article.id == ArticleUrl.article_id)
+            .join(FeedEntry, FeedEntry.article_id == Article.id)
+            .where(
+                ArticleUrl.id == uid, Article.id == aid, Article.current_canonical_url_id == uid,
+                Article.source_id == source['source_id'], FeedEntry.feed_id == source['feed_id'],
+            ).distinct()
+        ).scalar_one_or_none()
+        if not requested or not eligible(requested, source['article_host']):
+            return 'fetch'
+        fetches = c.execute(
+            select(FetchAttempt.article_id, FetchAttempt.job_id, FetchAttempt.status,
+                   FetchAttempt.requested_url, FetchAttempt.error_code)
+            .where((FetchAttempt.article_id == aid) | (FetchAttempt.job_id == jid))
+        ).all()
+        if len(fetches) != 1 or fetches[0] != (aid, jid, 'failed', requested, attempt.error_code):
+            return 'fetch'
+        return next((category for category, codes in FETCH_CATEGORIES.items() if attempt.error_code in codes), 'fetch')
     def verify_article(c,item):
         s=source_for(item['class_key'])
         aid,uid,jid=(uuid.UUID(item[k]) for k in ('article_id','url_id','job_id'))
-        job=c.execute(select(Job.status,Job.attempt_count,Job.payload).where(Job.id==jid)).one()
-        require(job.status=='succeeded' and job.attempt_count==1,'fetch')
+        job = c.execute(
+            select(Job.status, Job.attempt_count, Job.payload, Job.max_attempts, Job.last_error_code)
+            .where(Job.id == jid, Job.job_type == 'articles.retrieve', Job.payload_version == 1,
+                   Job.queue == 'retrieval')
+        ).one_or_none()
+        require(job is not None, 'fetch')
+        attempts = c.execute(
+            select(JobAttempt.status, JobAttempt.attempt_number, JobAttempt.error_code)
+            .where(JobAttempt.job_id == jid)
+        ).all()
+        if job.status != 'succeeded' or job.attempt_count != 1:
+            raise ProbeFailure(article_fetch_failure(c, s, aid, uid, jid, job, attempts))
         require(job.payload=={'article_id':str(aid),'article_url_id':str(uid)},'provenance')
-        attempts=c.execute(select(JobAttempt.status).where(JobAttempt.job_id==jid)).scalars().all()
-        require(attempts==['succeeded'],'fetch')
+        require([attempt.status for attempt in attempts] == ['succeeded'], 'fetch')
         article=c.execute(select(Article.source_id,Article.current_canonical_url_id,Article.current_content_version_id).where(Article.id==aid)).one()
         assert article.source_id==s['source_id']
         assert c.execute(select(func.count()).select_from(FeedEntry).where(FeedEntry.feed_id==s['feed_id'],FeedEntry.article_id==aid)).scalar_one()>=1
@@ -339,13 +466,7 @@ try:
                 assert c.execute(select(Job.id).where(Job.queue=='ingestion',Job.status=='queued',Job.run_after<=func.clock_timestamp())).scalars().all()==[s['feed_job_id']]
                 result={'activated':1}
             elif p['mode']=='poll':
-                s=source_for(p['class_key'])
-                job=c.execute(select(Job.status,Job.attempt_count).where(Job.id==s['feed_job_id'])).one()
-                assert job.status=='succeeded' and job.attempt_count==1
-                assert c.execute(select(JobAttempt.status).where(JobAttempt.job_id==s['feed_job_id'])).scalars().all()==['succeeded']
-                polls=c.execute(select(FeedPollRun.status,FeedPollRun.requested_url,FeedPollRun.job_id).where(FeedPollRun.feed_id==s['feed_id'])).all()
-                assert len(polls)==1 and polls[0].status=='succeeded' and polls[0].requested_url==s['feed_url'] and polls[0].job_id==s['feed_job_id']
-                assert c.execute(select(func.count()).select_from(FeedEntry).join(Article,Article.id==FeedEntry.article_id).where(FeedEntry.feed_id==s['feed_id'],Article.source_id==s['source_id'])).scalar_one()>0
+                verify_feed(c,source_for(p['class_key']))
                 result={'poll_passed':1}
             elif p['mode']=='select':
                 items=[]
@@ -406,7 +527,7 @@ except ProbeFailure as error:
     print(json.dumps({'failure':error.category}))
     sys.exit(1)
 except AssertionError:
-    category = {'seed':'selection','activate_feed':'selection','poll':'fetch','select':'selection','activate_article':'selection','verify_article':'provenance','complete':'provenance'}.get(p.get('mode'),'unexpected') if isinstance(p,dict) else 'unexpected'
+    category = {'seed':'selection','activate_feed':'selection','poll':'feed_evidence','select':'selection','activate_article':'selection','verify_article':'provenance','complete':'provenance'}.get(p.get('mode'),'unexpected') if isinstance(p,dict) else 'unexpected'
     print(json.dumps({'failure':category}))
     sys.exit(1)
 except Exception:
@@ -490,8 +611,6 @@ def _wait(
         state = _inspect(fixture, service)
         current = state["State"]
         if exited and current["Status"] == "exited":
-            if current["ExitCode"] != 0:
-                raise SmokeFailure("packaged processor exit")
             return state
         if (
             not exited
@@ -878,6 +997,8 @@ def _worker(fixture: IsolatedRetrievalFixture, service: str, owner: dict[str, An
     ):
         raise SmokeFailure("processor namespace isolation")
     _owner_unchanged(fixture, owner)
+    if state["State"]["ExitCode"] != 0:
+        raise WorkerExitFailure("packaged processor exit")
 
 
 def _rejected_targets(fixture: IsolatedRetrievalFixture) -> None:
@@ -1249,6 +1370,32 @@ def _record_live_failure(counts: dict[str, int], category: str) -> None:
         counts["failure_" + category] = 1
 
 
+def _live_feed_worker(
+    fixture: IsolatedRetrievalFixture,
+    owner: dict[str, Any],
+    sources: list[dict[str, str]],
+    selected: list[dict[str, str]],
+    class_key: str,
+) -> None:
+    try:
+        _worker(fixture, "feed_processor", owner)
+    except WorkerExitFailure:
+        # An abnormal worker exit still fails the proof. Only private durable
+        # evidence can refine the category, even if the poll was committed.
+        try:
+            _live_probe(fixture, "poll", sources, selected, class_key=class_key)
+        except LiveProofFailure as error:
+            if error.category in FEED_FAILURE_CATEGORIES:
+                raise error from None
+        except SmokeFailure, OSError, subprocess.SubprocessError:
+            pass
+        raise LiveProofFailure("feed_evidence") from None
+    except SmokeFailure:
+        raise LiveProofFailure("feed_evidence") from None
+    if _live_probe(fixture, "poll", sources, selected, class_key=class_key) != {"poll_passed": 1}:
+        raise LiveProofFailure("feed_evidence")
+
+
 def _live_sources(fixture: IsolatedRetrievalFixture, counts: dict[str, int]) -> None:
     sources = [
         {
@@ -1274,11 +1421,7 @@ def _live_sources(fixture: IsolatedRetrievalFixture, counts: dict[str, int]) -> 
                 fixture, "activate_feed", sources, selected, class_key=source["class_key"]
             ) != {"activated": 1}:
                 raise SmokeFailure("live feed activation")
-            _worker(fixture, "feed_processor", owner)
-            if _live_probe(fixture, "poll", sources, selected, class_key=source["class_key"]) != {
-                "poll_passed": 1
-            }:
-                raise SmokeFailure("live feed proof")
+            _live_feed_worker(fixture, owner, sources, selected, source["class_key"])
         result = _live_probe(fixture, "select", sources, selected)
         items = result.get("selected")
         if (

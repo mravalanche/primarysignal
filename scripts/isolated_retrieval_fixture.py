@@ -61,14 +61,18 @@ LIVE_SOURCES = (
         "cert.europa.eu",
     ),
     LiveSource(
-        "vendor", "ubuntu", "Ubuntu", "https://ubuntu.com/security/notices/rss.xml", "ubuntu.com"
+        "vendor",
+        "jenkins",
+        "Jenkins Project",
+        "https://www.jenkins.io/security/advisories/rss.xml",
+        "www.jenkins.io",
     ),
     LiveSource(
         "research",
-        "sans-isc",
-        "SANS Internet Storm Center",
-        "https://isc.sans.edu/rssfeed.xml",
-        "isc.sans.edu",
+        "cloudflare-research",
+        "Cloudflare Research",
+        "https://blog.cloudflare.com/tag/ddos/rss",
+        "blog.cloudflare.com",
     ),
 )
 LIVE_DNS_HOSTS = tuple(source.article_host for source in LIVE_SOURCES)

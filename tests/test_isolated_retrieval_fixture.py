@@ -505,8 +505,18 @@ def test_live_profile_uses_only_fixed_public_planned_sources() -> None:
             "https://cert.europa.eu/publications/security-advisories-rss",
             "cert.europa.eu",
         ),
-        ("vendor", "ubuntu", "https://ubuntu.com/security/notices/rss.xml", "ubuntu.com"),
-        ("research", "sans-isc", "https://isc.sans.edu/rssfeed.xml", "isc.sans.edu"),
+        (
+            "vendor",
+            "jenkins",
+            "https://www.jenkins.io/security/advisories/rss.xml",
+            "www.jenkins.io",
+        ),
+        (
+            "research",
+            "cloudflare-research",
+            "https://blog.cloudflare.com/tag/ddos/rss",
+            "blog.cloudflare.com",
+        ),
     ]
     assert len(set(isolated.LIVE_DNS_HOSTS)) == 3
 
@@ -602,8 +612,9 @@ def test_live_dns_allowlist_has_no_wildcards_aliases_or_extra_types(
     monkeypatch.setattr(namespace["socket"], "socket", factory)
     disallowed = [
         "www.cert.europa.eu",
-        "other.ubuntu.com",
-        "isc.sans.edu.other.example",
+        "other.www.jenkins.io",
+        "blog.cloudflare.com.other.example",
+        "isc.sans.edu",
         "127.0.0.11",
         "localhost",
         "unlisted.example.test",

@@ -1060,6 +1060,43 @@ def test_live_failure_stops_without_retry_or_substitute(
     assert events.count("article_processor") == articles
 
 
+@pytest.mark.parametrize("category", ["feed_retrieval", "unexpected", None, "boundary"])
+def test_abnormal_feed_worker_stops_after_private_evidence_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, category: str | None
+) -> None:
+    fixture, counts, events = mock_live_run(monkeypatch, tmp_path)
+    run_worker, run_probe = smoke._worker, smoke._live_probe
+
+    def interrupted_worker(*args: Any) -> None:
+        run_worker(*args)
+        if events.count("feed_processor") == 2:
+            if category == "boundary":
+                raise smoke.SmokeFailure("private boundary evidence")
+            raise smoke.WorkerExitFailure("private worker evidence")
+
+    def private_probe(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = run_probe(*args, **kwargs)
+        if args[1] == "poll" and events.count("poll") == 2 and category is not None:
+            raise smoke.LiveProofFailure(category)
+        return result
+
+    monkeypatch.setattr(smoke, "_worker", interrupted_worker)
+    monkeypatch.setattr(smoke, "_live_probe", private_probe)
+    with pytest.raises(smoke.LiveProofFailure) as failure:
+        smoke._live_sources(fixture, counts)
+    expected = "feed_retrieval" if category == "feed_retrieval" else "feed_evidence"
+    assert failure.value.category == expected
+    assert counts["failure_" + expected] == 1
+    assert counts["feed_attempts"] == 2 and counts["article_attempts"] == 0
+    tail = (
+        ["feed_processor", "counts"]
+        if category == "boundary"
+        else ["feed_processor", "poll", "counts"]
+    )
+    assert events[-len(tail) :] == tail
+    assert "select" not in events and "article_processor" not in events
+
+
 @pytest.mark.parametrize(
     "failure", [None, "controlled", "unexpected", "cleanup", "cleanup_unexpected"]
 )

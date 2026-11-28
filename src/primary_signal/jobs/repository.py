@@ -8,7 +8,18 @@ from datetime import datetime
 from typing import Any, Literal, cast
 
 from pydantic import TypeAdapter
-from sqlalchemy import Connection, Select, Table, and_, bindparam, func, literal, select, update
+from sqlalchemy import (
+    Connection,
+    Select,
+    Table,
+    and_,
+    bindparam,
+    func,
+    literal,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import RowMapping
 
@@ -144,10 +155,9 @@ class JobRepository:
 
         statement = statement.on_conflict_do_nothing(
             index_elements=[_jobs.c.queue, _jobs.c.job_type, _jobs.c.deduplication_key],
-            index_where=and_(
-                _jobs.c.deduplication_key.is_not(None),
-                _jobs.c.status.in_(("queued", "running")),
-            ),
+            # A generic prepared plan must infer uq_jobs_active_deduplication
+            # without knowing any bound values. Keep the index predicate literal.
+            index_where=text("deduplication_key IS NOT NULL AND status IN ('queued', 'running')"),
         ).returning(_jobs.c.id)
         for _ in range(3):
             inserted = self._connection.execute(statement).scalar_one_or_none()

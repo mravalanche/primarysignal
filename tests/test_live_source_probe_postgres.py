@@ -14,14 +14,14 @@ from typing import Any
 import psycopg
 import pytest
 from psycopg import sql
-from scripts.smoke_isolated_retrieval import LIVE_DATABASE_PROBE
-from sqlalchemy import Engine, create_engine, func, select
+from scripts.smoke_isolated_retrieval import FAILURE_CATEGORIES, LIVE_DATABASE_PROBE
+from sqlalchemy import Engine, create_engine, func, insert, select
 from sqlalchemy.engine import make_url
 
 from primary_signal.ingestion.article_handler import ArticleRetrievalHandler
 from primary_signal.ingestion.feed_handler import FeedFetchError, PollFeedHandler
 from primary_signal.ingestion.feed_polls import FeedFetchResult, FeedPollTarget
-from primary_signal.ingestion.models import Article, ContentVersion, FetchAttempt
+from primary_signal.ingestion.models import Article, ContentVersion, FeedPollRun, FetchAttempt
 from primary_signal.jobs.catalogue import build_default_catalogue
 from primary_signal.jobs.contracts import JobFailure
 from primary_signal.jobs.handlers import JobProcessingError
@@ -66,14 +66,7 @@ class SyntheticProbe:
             check=False,
         )
         if failure is not None:
-            assert failure in {
-                "fetch",
-                "content",
-                "provenance",
-                "search",
-                "selection",
-                "unexpected",
-            }
+            assert failure in FAILURE_CATEGORIES
             assert result.returncode == 1, "synthetic invalid evidence was accepted"
             assert len(result.stdout.splitlines()) == 1
             assert json.loads(result.stdout) == {"failure": failure}
@@ -221,6 +214,65 @@ class SyntheticArticles:
         )
 
 
+class SyntheticFeedResponse:
+    def __init__(self, response: bytes | str) -> None:
+        self.response = response
+
+    def fetch(self, target: FeedPollTarget) -> FeedFetchResult:
+        if isinstance(self.response, str):
+            raise FeedFetchError(self.response)
+        return FeedFetchResult(200, target.url, self.response)
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize(
+    ("response", "category", "stale_poll"),
+    [
+        ("dependency_timeout", "feed_retrieval", False),
+        (b"<unsupported />", "feed_parse", False),
+        (
+            b"<rss><channel><item><guid>synthetic</guid></item></channel></rss>",
+            "feed_no_discovery",
+            False,
+        ),
+        ("synthetic_unknown_private_code", "feed_evidence", False),
+        ("dependency_timeout", "feed_evidence", True),
+    ],
+)
+def test_live_probe_classifies_only_owned_feed_poll_evidence(
+    probe: SyntheticProbe, response: bytes | str, category: str, stale_poll: bool
+) -> None:
+    assert probe.run("seed") == {"seeded": 3}
+    assert probe.run("activate_feed", class_key="authority") == {"activated": 1}
+    source = next(item for item in probe.sources if item["class_key"] == "authority")
+    queue = TransactionalJobQueue(probe.engine, build_default_catalogue())
+    lease = queue.claim(queue="ingestion", worker_id=f"synthetic:{uuid.uuid4()}")
+    assert lease is not None and str(lease.job_id) == source["feed_job_id"]
+    handler = PollFeedHandler(probe.engine, SyntheticFeedResponse(response))
+    try:
+        callback = handler(lease)
+    except JobProcessingError as error:
+        queue.fail(lease, error.failure, on_failure=None if stale_poll else error.on_failure)
+        if stale_poll:
+            with probe.engine.begin() as connection:
+                connection.execute(
+                    insert(FeedPollRun).values(
+                        id=uuid.uuid4(),
+                        feed_id=uuid.UUID(source["feed_id"]),
+                        job_id=lease.job_id,
+                        requested_url="https://authority.public.example/stale-feed.xml",
+                        status="failed",
+                        started_at=func.now(),
+                        completed_at=func.now(),
+                        error_code=error.failure.code,
+                    )
+                )
+    else:
+        queue.succeed(lease, on_success=callback)
+    probe.run("poll", class_key="authority", failure=category)
+    assert probe.run("counts") == {"feed_attempts": 1, "article_attempts": 0}
+
+
 def _poll_sources(probe: SyntheticProbe) -> TransactionalJobQueue:
     assert probe.run("seed") == {"seeded": 3}
     queue = TransactionalJobQueue(probe.engine, build_default_catalogue())
@@ -316,25 +368,59 @@ def test_live_probe_rejects_challenges_and_title_only_search(
 
 
 class SyntheticFetchFailure:
+    def __init__(self, code: str) -> None:
+        self.code = code
+
     def fetch_article(self, url: str) -> ArticleFetchResult:
         assert url.endswith("/selected")
-        raise FeedFetchError("fetch_timeout")
+        raise FeedFetchError(self.code)
 
 
 @pytest.mark.postgres
+@pytest.mark.parametrize(
+    ("code", "failure", "stale_url"),
+    [
+        ("http_status", "fetch_http_status", False),
+        ("dependency_timeout", "fetch_dependency", False),
+        ("dependency_unavailable", "fetch_dependency", False),
+        ("forbidden_address", "fetch_policy", False),
+        ("unsupported_content_type", "fetch_extraction", False),
+        ("synthetic_unknown_private_code", "fetch", False),
+        ("http_status", "fetch", True),
+    ],
+)
 def test_live_probe_classifies_real_persisted_fetch_failure_without_details(
-    probe: SyntheticProbe,
+    probe: SyntheticProbe, code: str, failure: str, stale_url: bool
 ) -> None:
     queue = _poll_sources(probe)
     assert probe.run("activate_article", class_key="authority") == {"activated": 1}
     lease = queue.claim(queue="retrieval", worker_id=f"synthetic:{uuid.uuid4()}")
     assert lease is not None
-    handler = ArticleRetrievalHandler(probe.engine, SyntheticFetchFailure())
+    handler = ArticleRetrievalHandler(probe.engine, SyntheticFetchFailure(code))
     with pytest.raises(JobProcessingError) as raised:
         handler(lease)
-    assert raised.value.failure == JobFailure(code="fetch_timeout")
-    queue.fail(lease, raised.value.failure, on_failure=raised.value.on_failure)
-    probe.run("verify_article", class_key="authority", failure="fetch")
+    assert raised.value.failure == JobFailure(code=code)
+    queue.fail(
+        lease, raised.value.failure, on_failure=None if stale_url else raised.value.on_failure
+    )
+    if stale_url:
+        selected = next(item for item in probe.selected if item["class_key"] == "authority")
+        with probe.engine.begin() as connection:
+            connection.execute(
+                insert(FetchAttempt).values(
+                    id=uuid.uuid4(),
+                    article_id=uuid.UUID(selected["article_id"]),
+                    job_id=lease.job_id,
+                    retrieval_strategy="direct_http",
+                    requested_url="https://authority.public.example/stale-selection",
+                    redirect_chain=[],
+                    status="failed",
+                    started_at=func.now(),
+                    completed_at=func.now(),
+                    error_code=code,
+                )
+            )
+    probe.run("verify_article", class_key="authority", failure=failure)
     assert probe.run("counts") == {"feed_attempts": 3, "article_attempts": 1}
     with probe.engine.connect() as connection:
         assert (

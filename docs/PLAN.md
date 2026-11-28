@@ -481,13 +481,18 @@ fixture DNS, separate real retriever/processor data flow and managed policy
 restart. The baseline endpoints remain namespace-local aliases. A separate bounded
 transit task has now verified public DNS over UDP/TCP, faithful A/AAAA answers,
 actual egress routes and HTTPS with normal TLS/pinning, after the synthetic
-checks. The bounded three-source verifier is now implemented with synthetic database
-preflight coverage. Its first real run passed only two source/search checks
-within the fixed three-feed/three-article attempt budget and cleaned up. The
-three-source exit check remains open. A fresh categorized diagnostic also
-passed only two source/search checks and reported one fetch-stage failure,
-with cleanup successful. Investigate that stage without retaining article
-history, bypassing controls or silently retrying/substituting providers.
+checks. The bounded three-source verifier has synthetic database preflights and
+has returned partial live results. The original vendor slot produced an HTTP
+response rejection during article retrieval. One run with a separately
+reviewed Jenkins source plan stopped after two feed claims and before any
+article attempts. Cleanup passed. A separate local check parsed the public
+Jenkins RSS feed. The follow-up reproduced and fixed a PostgreSQL queue defect with a synthetic
+105-item feed. The post-fix isolated run passed CERT-EU and Jenkins and
+reported an HTTP response rejection on the SANS ISC article. The reviewed
+Cloudflare research feed completed the proof on 2026-11-28. CERT-EU, Jenkins
+and Cloudflare each produced a persisted version, correct provenance and a
+body-derived search hit, and cleanup passed. The three-source check is complete.
+Continue production-binding preflight and verify target retention and recovery.
 Production readiness remains open. Before
 unattended live polling, verify deployment egress controls and service readiness
 on the target deployment. Source-disable serialization and fixed-policy
