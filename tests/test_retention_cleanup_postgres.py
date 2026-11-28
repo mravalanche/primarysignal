@@ -3,7 +3,6 @@
 import hashlib
 import os
 import secrets
-import shutil
 import subprocess
 import tempfile
 import uuid
@@ -15,6 +14,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from scripts.bootstrap_test_database_roles import main as bootstrap_test_roles
+from scripts.rehearse_disposable_backup import OPT_IN, PG_BIN, TOOL_PATH, require_tools
 from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import DBAPIError
@@ -372,23 +372,11 @@ def test_cleanup_clears_only_expired_unpublished_text(monkeypatch: pytest.Monkey
 
 @pytest.mark.postgres
 @pytest.mark.skipif(
-    os.getenv("PRIMARY_SIGNAL_RUN_BACKUP_REHEARSAL") != "true",
+    os.getenv(OPT_IN) != "true",
     reason="enable the standalone disposable backup rehearsal explicitly",
 )
 def test_encrypted_backup_rehearsal(monkeypatch: pytest.MonkeyPatch) -> None:
-    pg_bin = Path("/usr/lib/postgresql/18/bin")
-    tool_path = "/usr/bin:/bin"
-    gpg = shutil.which("gpg", path=tool_path)
-    gpgconf = shutil.which("gpgconf", path=tool_path)
-    if (
-        not gpg
-        or not gpgconf
-        or not all(
-            (pg_bin / program).is_file()
-            for program in ("initdb", "pg_ctl", "createdb", "pg_dump", "pg_restore")
-        )
-    ):
-        pytest.fail("the backup rehearsal needs PostgreSQL 18 client and server tools and GnuPG")
+    gpg, gpgconf = require_tools()
 
     for key in os.environ.copy():
         if key.startswith(("PG", "PRIMARY_SIGNAL_DATABASE_")):
@@ -409,7 +397,7 @@ def test_encrypted_backup_rehearsal(monkeypatch: pytest.MonkeyPatch) -> None:
         child_env = {
             "LANG": "C",
             "LC_ALL": "C",
-            "PATH": tool_path,
+            "PATH": TOOL_PATH,
             "PGPASSFILE": str(passfile),
             "PGCONNECT_TIMEOUT": "5",
         }
@@ -417,7 +405,7 @@ def test_encrypted_backup_rehearsal(monkeypatch: pytest.MonkeyPatch) -> None:
 
         def postgres(program: str, *args: str, data: bytes | None = None) -> bytes:
             result = subprocess.run(  # noqa: S603 - fixed tools and owned local arguments.
-                [str(pg_bin / program), *args],
+                [str(PG_BIN / program), *args],
                 input=data,
                 capture_output=True,
                 env=child_env,

@@ -50,12 +50,51 @@ covers dependency readiness through the rendered fixture profiles. Separate
 processor-side traffic enforcement checks remain open. The disposable Docker
 smoke passed on 2026-11-28 with both probes and managed restart.
 
+## Authenticated Docker rehearsal
+
+Run `uv run --locked --offline poe authenticated-retrieval-smoke`. This
+synthetic profile uses two independent worker namespaces. Each policy owner
+verifies its routes and installs a default-drop table that permits the exact
+database and retriever connections. The runner reads back the installed policy
+before starting a worker. A healthy fixture sink confirms a deny counter
+increases without receiving a request. The policy and dependency checks repeat
+after managed restart.
+
+The retriever checks client certificates against a dedicated fixture CA. Each
+worker uses its own client key and checks the retriever CA and exact address.
+The fixture verifies successful readiness and checks refusal of a missing
+client certificate or a mismatched server identity. The two worker certificates
+authorize access to the shared RPC route set. The application and fixture
+continue to validate the queue capability and database login separately.
+
+The fixture issues short-lived certificates and removes its temporary keys on
+cleanup. It uses synthetic data and internal networks. Production admission
+requires the operator launcher to verify its own workload policy and endpoints.
+
+## Managed profile on disposable Docker
+
+Run `uv run --locked --offline poe disposable-ingestion-rehearsal` on the
+approved local Docker host. The runner selects two unused private bridge
+ranges after reading local routes, with Docker enforcing its own network
+pool checks. It provisions short-lived TLS identities for that exact private
+RPC address. The retriever and both workers use the explicit managed RPC mode
+with the production application environment, while all data, credentials and
+networks belong to the disposable rehearsal. The runner verifies policy before
+startup, checks that a stopped worker policy owner prevents queue activity,
+and runs restricted retention against the rehearsed application database.
+
+For a lasting deployment, configure the fixed managed RPC endpoint, TLS files
+and database login from operator-owned configuration. The managed app entrypoints
+verify transport identity and role configuration. The trusted deployment launcher
+owns policy installation and verification before admission. The local bind
+backup preserves data across container and volume removal on this host.
+
 ## Limits
 
-Namespace-local routing verifies enforcement and RPC/data flow without making
-external requests. It does not prove transit egress, public DNS, live sources,
-production readiness or a target deployment's network policy. Those checks
-remain open in the milestone ledger. Production startup remains disabled.
+Namespace-local routing verifies enforcement and RPC data flow on the local
+Docker target. Public transit and the bounded three-source proof use distinct
+rehearsals. The managed production opt-in requires explicit TLS settings and
+operator-controlled platform enforcement.
 
 The runner uses private temporary fixtures, an explicit local Docker daemon,
 fixed synthetic credentials and tracked build inputs. It removes only its own

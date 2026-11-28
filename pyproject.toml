@@ -117,6 +117,11 @@ publication-compose-check = { cmd = "python -m scripts.check_publication_compose
 publication-smoke = { cmd = "python -m scripts.smoke_publication", help = "Run the isolated synthetic container and browser publication smoke" }
 ingestion-recovery-smoke = { cmd = "python -m scripts.smoke_ingestion_recovery --mode all", help = "Verify synthetic feed and article worker container crash recovery" }
 isolated-retrieval-smoke = { cmd = "python -m scripts.smoke_isolated_retrieval", help = "Verify synthetic retrieval namespace policy and separated RPC" }
+authenticated-retrieval-smoke = { cmd = "python -m scripts.smoke_isolated_retrieval --authenticated", help = "Verify mutual TLS and per-worker network policy in disposable Docker" }
+managed-retrieval-smoke = { cmd = "python -m scripts.smoke_isolated_retrieval --managed-docker", help = "Verify production RPC entrypoints and restricted retention in disposable Docker" }
+backup-retention-rehearsal = { cmd = "python -m scripts.rehearse_disposable_backup", help = "Rehearse encrypted backup, retention and restore on a private disposable PostgreSQL cluster" }
+docker-bind-backup-rehearsal = { cmd = "python -m scripts.rehearse_docker_bind_backup", help = "Restore an encrypted synthetic PostgreSQL archive from a Docker host bind mount" }
+disposable-ingestion-rehearsal = { sequence = ["managed-retrieval-smoke", "backup-retention-rehearsal", "docker-bind-backup-rehearsal"], help = "Run the synthetic Docker ingestion and local encrypted restore rehearsals" }
 retrieval-transit-smoke = { cmd = "python -m scripts.smoke_isolated_retrieval --transit-example", help = "Verify bounded public DNS and HTTPS through the isolated retriever" }
 live-source-smoke = { cmd = "python -m scripts.smoke_isolated_retrieval --live-three-sources", help = "Verify bounded real ingestion from three reviewed source classes" }
 assets-install = { cmd = "npm ci --ignore-scripts", help = "Install the locked frontend build toolchain without lifecycle scripts" }

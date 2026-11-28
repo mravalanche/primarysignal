@@ -25,6 +25,24 @@ from scripts.publication_smoke_fixture import INIT_FILES, local_docker_context, 
 V4_DENY = policy._V4_DENY  # pyright: ignore[reportPrivateUsage]
 
 POLICY_TABLE = "synthetic_retrieval"
+DEFAULT_RPC_ADDRESSES = (FIXTURE_RPC_HOST, "192.0.2.11", "192.0.2.12")
+WORKER_SINK_IP = "192.0.2.99"
+WORKER_SINK_PORT = 8777
+WORKER_SINK_SOURCE = r"""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+receipts=0
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+    def do_GET(self):
+        global receipts
+        if self.path=='/hit':
+            receipts+=1
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(str(receipts).encode())
+HTTPServer(('192.0.2.99',8777),Handler).serve_forever()
+"""
 PUBLIC_IP = "8.8.8.8"
 DNS_IP = "192.0.2.53"
 DENY_IPS = ("127.0.0.2", "127.0.0.11", "10.23.45.67", "169.254.169.254", "198.51.100.10")
@@ -94,6 +112,8 @@ SERVICES = {
 DATABASE = "primary_signal_isolated_retrieval_test"
 BOOTSTRAP_ROLE = "isolated_bootstrap_test"
 MIGRATION_ROLE = "isolated_migration_test"
+RETENTION_ROLE = "isolated_retention_test"
+RETENTION_PASSWORD = "public_isolated_retention_fixture_only"  # noqa: S105  # pragma: allowlist secret
 FEED_ROLE = "isolated_feed_test"
 ARTICLE_ROLE = "isolated_article_test"
 BOOTSTRAP_PASSWORD = "public_isolated_bootstrap_fixture_only"  # noqa: S105  # pragma: allowlist secret
@@ -130,6 +150,7 @@ def _rules(
     *,
     transit_example: bool = False,
     rpc_interface: str | None = None,
+    rpc_addresses: tuple[str, str, str] = DEFAULT_RPC_ADDRESSES,
     egress_interface: str | None = None,
 ) -> list[dict[str, Any]]:
     require(type(transit_example) is bool, "invalid transit fixture profile")
@@ -204,7 +225,7 @@ def _rules(
         "output",
         "output_rpc_reply",
         [
-            _match(_payload("ip", "daddr"), {"set": ["192.0.2.11", "192.0.2.12"]}),
+            _match(_payload("ip", "daddr"), {"set": list(rpc_addresses[1:])}),
             _match(_payload("tcp", "sport"), 8765),
             _match({"ct": {"key": "state"}}, "established"),
         ],
@@ -229,8 +250,8 @@ def _rules(
         "input",
         "input_rpc",
         [
-            _match(_payload("ip", "saddr"), {"set": ["192.0.2.11", "192.0.2.12"]}),
-            _match(_payload("ip", "daddr"), FIXTURE_RPC_HOST),
+            _match(_payload("ip", "saddr"), {"set": list(rpc_addresses[1:])}),
+            _match(_payload("ip", "daddr"), rpc_addresses[0]),
             _match(_payload("tcp", "dport"), 8765),
         ],
         "accept",
@@ -361,6 +382,7 @@ def rules_source(
     *,
     transit_example: bool = False,
     rpc_interface: str | None = None,
+    rpc_addresses: tuple[str, str, str] = DEFAULT_RPC_ADDRESSES,
     egress_interface: str | None = None,
 ) -> str:
     """An atomic transaction creates only a dedicated table in an owned namespace."""
@@ -406,6 +428,7 @@ def rules_source(
             transit_example=transit_example,
             rpc_interface=rpc_interface,
             egress_interface=egress_interface,
+            rpc_addresses=rpc_addresses,
         )
     )
     return json.dumps({"nftables": commands})
@@ -416,6 +439,7 @@ def validate_policy_readback(
     *,
     transit_example: bool = False,
     rpc_interface: str | None = None,
+    rpc_addresses: tuple[str, str, str] = DEFAULT_RPC_ADDRESSES,
     egress_interface: str | None = None,
 ) -> dict[str, int]:
     """Verify table semantics and return counters without leaking runtime addresses."""
@@ -522,13 +546,18 @@ def validate_policy_readback(
             transit_example=transit_example,
             rpc_interface=rpc_interface,
             egress_interface=egress_interface,
+            rpc_addresses=rpc_addresses,
         ),
         "namespace policy rules changed",
     )
     return counters
 
 
-def policy_source(*, transit_example: bool = False) -> str:
+def policy_source(
+    *,
+    transit_example: bool = False,
+    rpc_addresses: tuple[str, str, str] = DEFAULT_RPC_ADDRESSES,
+) -> str:
     import inspect
 
     require(type(transit_example) is bool, "invalid transit fixture profile")
@@ -536,11 +565,11 @@ def policy_source(*, transit_example: bool = False) -> str:
     validator = inspect.getsource(validate_policy_readback)
     header = (
         "import ipaddress, json, pathlib, signal, subprocess\nfrom typing import Any, cast\n"
-        f"POLICY_TABLE = {POLICY_TABLE!r}\nALIASES = {ALIASES!r}\n"
+        f"POLICY_TABLE = {POLICY_TABLE!r}\nALIASES = {ALIASES!r}\nDEFAULT_RPC_ADDRESSES = {DEFAULT_RPC_ADDRESSES!r}\n"
         f"V4_DENY = {tuple(str(network) for network in V4_DENY)!r}\n"
         f"TRANSIT_EXAMPLE = {transit_example!r}\n"
         f"UPSTREAM_DNS_IP = {UPSTREAM_DNS_IP!r}\n"
-        f"EXPECTED_RULES = json.loads({json.dumps(_rules(transit_example=transit_example, rpc_interface=RPC_INTERFACE_PLACEHOLDER if transit_example else None, egress_interface=EGRESS_INTERFACE_PLACEHOLDER if transit_example else None))!r})\n"
+        f"EXPECTED_RULES = json.loads({json.dumps(_rules(transit_example=transit_example, rpc_interface=RPC_INTERFACE_PLACEHOLDER if transit_example else None, egress_interface=EGRESS_INTERFACE_PLACEHOLDER if transit_example else None, rpc_addresses=rpc_addresses))!r})\n"
         "def require(condition, message):\n    if not condition: raise RuntimeError(message)\n"
         "def _rules(**_kwargs):\n    return EXPECTED_RULES\n"
     )
@@ -830,6 +859,10 @@ class IsolatedRetrievalFixture:
     expected_files: dict[str, str] = field(repr=False)
     transit_example: bool = False
     live_three_sources: bool = False
+    authenticated: bool = False
+    managed_subnets: tuple[ipaddress.IPv4Network, ipaddress.IPv4Network] | None = None
+    rpc_addresses: tuple[str, str, str] = DEFAULT_RPC_ADDRESSES
+    worker_sink_ip: str = WORKER_SINK_IP
     network_names: tuple[str, ...] = NETWORKS
     database_name: str = DATABASE
     bootstrap_role: str = BOOTSTRAP_ROLE
@@ -838,7 +871,7 @@ class IsolatedRetrievalFixture:
     article_role: str = ARTICLE_ROLE
 
 
-def _login_sql() -> str:
+def _login_sql(*, retention: bool = False) -> str:
     rows = ["-- PUBLIC SYNTHETIC LOGINS; DISPOSABLE FIXTURE ONLY.\n"]
     for role, password in (
         (MIGRATION_ROLE, MIGRATION_PASSWORD),
@@ -857,13 +890,20 @@ def _login_sql() -> str:
             "REVOKE CREATE ON SCHEMA public FROM PUBLIC;\n",
         ]
     )
+    if retention:
+        rows.extend(
+            (
+                f"CREATE ROLE {RETENTION_ROLE} LOGIN PASSWORD '{RETENTION_PASSWORD}' NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS;\n",
+                f"GRANT primary_signal_cap_retention_cleanup TO {RETENTION_ROLE};\n",
+            )
+        )
     return "".join(rows)
 
 
-def _db_environment(role: str, password: str) -> dict[str, str]:
+def _db_environment(role: str, password: str, host: str = "198.51.100.10") -> dict[str, str]:
     return {
         "PRIMARY_SIGNAL_ENVIRONMENT": "test",
-        "PRIMARY_SIGNAL_DATABASE_URL": f"postgresql+psycopg://{role}:{password}@198.51.100.10:5432/{DATABASE}",
+        "PRIMARY_SIGNAL_DATABASE_URL": f"postgresql+psycopg://{role}:{password}@{host}:5432/{DATABASE}",
         "PRIMARY_SIGNAL_DATABASE_EXPECTED_ROLE": role,
     }
 
@@ -877,9 +917,36 @@ def create_fixture(
     policy_image: str,
     transit_example: bool = False,
     live_three_sources: bool = False,
+    authenticated: bool = False,
+    managed_subnets: tuple[ipaddress.IPv4Network, ipaddress.IPv4Network] | None = None,
 ) -> IsolatedRetrievalFixture:
     require(type(transit_example) is bool, "invalid transit fixture profile")
     require(type(live_three_sources) is bool, "invalid live source fixture profile")
+    require(
+        not authenticated or not (transit_example or live_three_sources),
+        "authenticated fixture is synthetic only",
+    )
+    managed = managed_subnets is not None
+    require(not managed or authenticated, "managed rehearsal requires authenticated fixture")
+    private_blocks = tuple(
+        ipaddress.IPv4Network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    )
+    if managed_subnets is not None:
+        require(
+            len(managed_subnets) == 2
+            and not managed_subnets[0].overlaps(managed_subnets[1])
+            and all(
+                net.prefixlen == 24 and any(net.subnet_of(block) for block in private_blocks)
+                for net in managed_subnets
+            ),
+            "managed rehearsal requires distinct private /24 bridges",
+        )
+    rpc_network, db_network = managed_subnets or (
+        ipaddress.IPv4Network("192.0.2.0/24"),
+        ipaddress.IPv4Network("198.51.100.0/24"),
+    )
+    rpc_addresses = (str(rpc_network[10]), str(rpc_network[11]), str(rpc_network[12]))
+    db_host, sink_host = str(db_network[10]), str(rpc_network[99])
     transit_example = transit_example or live_three_sources
     root, directory = root.resolve(), directory.resolve()
     require(
@@ -897,17 +964,18 @@ def create_fixture(
     directory.chmod(0o700)
     docker_args, env = local_docker_context(directory)
     files = {
-        "policy.py": policy_source(transit_example=transit_example),
+        "policy.py": policy_source(transit_example=transit_example, rpc_addresses=rpc_addresses),
         "rules.json": rules_source(
             transit_example=transit_example,
             rpc_interface=RPC_INTERFACE_PLACEHOLDER if transit_example else None,
             egress_interface=EGRESS_INTERFACE_PLACEHOLDER if transit_example else None,
+            rpc_addresses=rpc_addresses,
         ),
         "server.py": server_source(
             transit_example=transit_example, live_three_sources=live_three_sources
         ),
         "resolv.conf": RESOLVER,
-        "bootstrap-logins.sql": _login_sql(),
+        "bootstrap-logins.sql": _login_sql(retention=managed),
         "database_password": BOOTSTRAP_PASSWORD + "\n",
         "Dockerfile.policy": POLICY_DOCKERFILE,
     }
@@ -939,7 +1007,7 @@ def create_fixture(
             "volumes": [resolver, *(mounts or [])],
         }
 
-    def worker(queue: str, role: str, password: str, address: str) -> dict[str, Any]:
+    def worker(queue: str, role: str, password: str, address: int) -> dict[str, Any]:
         return {
             **runtime,
             "command": [
@@ -951,11 +1019,11 @@ def create_fixture(
                 FIXTURE_RPC_ORIGIN,
                 "--allow-fixture-rpc",
             ],
-            "environment": _db_environment(role, password),
+            "environment": _db_environment(role, password, db_host),
             "volumes": [resolver],
             "networks": {
-                NETWORKS[0]: {"ipv4_address": f"192.0.2.{address}"},
-                NETWORKS[1]: {"ipv4_address": f"198.51.100.{address}"},
+                NETWORKS[0]: {"ipv4_address": str(rpc_network[address])},
+                NETWORKS[1]: {"ipv4_address": str(db_network[address])},
             },
         }
 
@@ -970,7 +1038,7 @@ def create_fixture(
                     "POSTGRES_PASSWORD_FILE": "/run/secrets/database_password",
                 },
                 "secrets": ["database_password"],
-                "networks": {NETWORKS[1]: {"ipv4_address": "198.51.100.10"}},
+                "networks": {NETWORKS[1]: {"ipv4_address": db_host}},
                 "volumes": [
                     f"{VOLUME}:/var/lib/postgresql",
                     *[
@@ -991,7 +1059,7 @@ def create_fixture(
             },
             "setup": {
                 **runtime,
-                "environment": _db_environment(MIGRATION_ROLE, MIGRATION_PASSWORD),
+                "environment": _db_environment(MIGRATION_ROLE, MIGRATION_PASSWORD, db_host),
                 "command": ["primary-signal-migrate"],
                 "networks": {NETWORKS[1]: {}},
             },
@@ -1001,7 +1069,7 @@ def create_fixture(
                 "user": "0:0",
                 "cap_add": ["NET_ADMIN"],
                 "command": ["python", "/fixture/policy.py"],
-                "networks": {NETWORKS[0]: {"ipv4_address": FIXTURE_RPC_HOST}},
+                "networks": {NETWORKS[0]: {"ipv4_address": rpc_addresses[0]}},
                 "volumes": [
                     f"{directory / name}:/fixture/{name}:ro" for name in ("policy.py", "rules.json")
                 ],
@@ -1027,15 +1095,15 @@ def create_fixture(
                         "primary-signal-retriever",
                         "--allow-fixture-rpc",
                         "--host",
-                        FIXTURE_RPC_HOST,
+                        rpc_addresses[0],
                         "--port",
                         "8765",
                     ]
                 ),
                 "environment": {"PRIMARY_SIGNAL_ENVIRONMENT": "test"},
             },
-            "feed_processor": worker("ingestion", FEED_ROLE, FEED_PASSWORD, "11"),
-            "article_processor": worker("retrieval", ARTICLE_ROLE, ARTICLE_PASSWORD, "12"),
+            "feed_processor": worker("ingestion", FEED_ROLE, FEED_PASSWORD, 11),
+            "article_processor": worker("retrieval", ARTICLE_ROLE, ARTICLE_PASSWORD, 12),
             "probe": shared(["python", "-c", "import signal;signal.pause()"]),
         },
         "networks": {
@@ -1044,7 +1112,7 @@ def create_fixture(
                 "internal": True,
                 "ipam": {"config": [{"subnet": subnet}]},
             }
-            for name, subnet in zip(NETWORKS, ("192.0.2.0/24", "198.51.100.0/24"), strict=True)
+            for name, subnet in zip(NETWORKS, (str(rpc_network), str(db_network)), strict=True)
         },
         "volumes": {VOLUME: {"name": f"{project}_{VOLUME}"}},
         "secrets": {
@@ -1066,6 +1134,131 @@ def create_fixture(
             "ipv4_address": "203.0.113.10",
             "gw_priority": 1,
         }
+    if authenticated:
+        from scripts.isolated_retrieval_tls import provision_isolated_retrieval_tls
+        from scripts.isolated_worker_policy import (
+            WORKER_DB_INTERFACE,
+            WORKER_RPC_INTERFACE,
+            WorkerPolicyEndpoints,
+            worker_policy_document,
+            worker_policy_source,
+        )
+
+        tls = provision_isolated_retrieval_tls(
+            directory / "retrieval-tls", server_ip=rpc_addresses[0]
+        )
+        services = model["services"]
+        if managed:
+            services["retention_cleanup"] = {
+                **runtime,
+                "command": ["primary-signal-retention-cleanup", "--limit", "1"],
+                "environment": {
+                    **_db_environment(RETENTION_ROLE, RETENTION_PASSWORD, db_host),
+                    "PRIMARY_SIGNAL_ENVIRONMENT": "production",
+                },
+                "networks": {NETWORKS[1]: {}},
+            }
+
+        services["worker_sink"] = {
+            **runtime,
+            "command": ["python", "-c", WORKER_SINK_SOURCE.replace(WORKER_SINK_IP, sink_host)],
+            "networks": {NETWORKS[0]: {"ipv4_address": sink_host}},
+            "healthcheck": {
+                "test": [
+                    "CMD",
+                    "python",
+                    "-c",
+                    f"import urllib.request; urllib.request.urlopen('http://{sink_host}:8777/count',timeout=1).read()",
+                ],
+                "interval": "1s",
+                "timeout": "2s",
+                "retries": 15,
+            },
+        }
+
+        def mount_tls(service: dict[str, Any], values: dict[str, Path]) -> None:
+            for name, path in values.items():
+                destination = "/fixture/tls/" + path.name
+                service["environment"][name] = destination
+                service["volumes"].append(f"{path}:{destination}:ro")
+
+        server = services["retriever"]
+        mode = "--allow-managed-rpc" if managed else "--allow-fixture-rpc-tls"
+        server["command"][1] = mode
+        if managed:
+            server["environment"]["PRIMARY_SIGNAL_ENVIRONMENT"] = "production"
+        mount_tls(
+            server,
+            {
+                "PRIMARY_SIGNAL_RETRIEVER_RPC_CLIENT_CA_FILE": tls.client_ca,
+                "PRIMARY_SIGNAL_RETRIEVER_RPC_CERT_FILE": tls.server_certificate,
+                "PRIMARY_SIGNAL_RETRIEVER_RPC_KEY_FILE": tls.server_key,
+            },
+        )
+        for service, certificate, key in (
+            ("feed_processor", tls.feed_certificate, tls.feed_key),
+            ("article_processor", tls.article_certificate, tls.article_key),
+        ):
+            worker_profile = services[service]
+            owner_name = service + "_policy"
+            rules_name, script_name = service + "-rules.json", service + "-policy.py"
+            endpoint_values = (
+                WorkerPolicyEndpoints(
+                    rpc_worker=worker_profile["networks"][NETWORKS[0]]["ipv4_address"],
+                    rpc_peer=rpc_addresses[0],
+                    db_worker=worker_profile["networks"][NETWORKS[1]]["ipv4_address"],
+                    db_peer=db_host,
+                )
+                if managed
+                else None
+            )
+            for name, body in (
+                (rules_name, worker_policy_document(service, endpoints=endpoint_values)),
+                (script_name, worker_policy_source(service, endpoints=endpoint_values)),
+            ):
+                files[name] = body
+                leaf = directory / name
+                leaf.write_text(body)
+                leaf.chmod(0o444)
+            networks = worker_profile.pop("networks")
+            networks[NETWORKS[0]]["interface_name"] = WORKER_RPC_INTERFACE
+            networks[NETWORKS[1]]["interface_name"] = WORKER_DB_INTERFACE
+            services[owner_name] = {
+                **runtime,
+                "image": policy_image,
+                "user": "0:0",
+                "cap_add": ["NET_ADMIN"],
+                "command": ["python", "/fixture/worker-policy.py"],
+                "networks": networks,
+                "volumes": [
+                    f"{directory / rules_name}:/fixture/worker-rules.json:ro",
+                    f"{directory / script_name}:/fixture/worker-policy.py:ro",
+                ],
+                "healthcheck": {
+                    "test": ["CMD", "test", "-f", "/tmp/worker-policy-ready"],  # noqa: S108 - private container tmpfs.
+                    "interval": "1s",
+                    "timeout": "2s",
+                    "retries": 30,
+                },
+            }
+            worker_profile["network_mode"] = "service:" + owner_name
+            worker_profile["depends_on"] = {
+                owner_name: {"condition": "service_healthy", "required": True}
+            }
+            worker_profile["command"][-2:] = [
+                "https://" + rpc_addresses[0] + ":8765",
+                mode,
+            ]
+            if managed:
+                worker_profile["environment"]["PRIMARY_SIGNAL_ENVIRONMENT"] = "production"
+            mount_tls(
+                worker_profile,
+                {
+                    "PRIMARY_SIGNAL_PROCESSOR_RPC_CA_FILE": tls.server_ca,
+                    "PRIMARY_SIGNAL_PROCESSOR_RPC_CERT_FILE": certificate,
+                    "PRIMARY_SIGNAL_PROCESSOR_RPC_KEY_FILE": key,
+                },
+            )
     path = directory / "compose.synthetic.json"
     path.write_text(json.dumps(model))
     path.chmod(0o600)
@@ -1092,6 +1285,10 @@ def create_fixture(
         files,
         transit_example=transit_example,
         live_three_sources=live_three_sources,
+        authenticated=authenticated,
+        managed_subnets=managed_subnets,
+        rpc_addresses=rpc_addresses,
+        worker_sink_ip=sink_host,
         network_names=network_names,
     )
 

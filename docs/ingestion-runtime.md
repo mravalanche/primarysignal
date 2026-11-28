@@ -1,7 +1,7 @@
 # Feed and article runtime
 
-This is a controlled development foundation. Live polling and public deployment
-controls remain open.
+The scheduler, processor and retriever support a managed private deployment.
+Public rollout and unattended polling require deployment controls and approval.
 
 ## Feed scheduler
 
@@ -28,11 +28,11 @@ and shutdown grace that covers it.
 
 The ingestion processor has lease renewal, expired-job recovery, bounded
 database retries, and atomic completion callbacks. Feed parsing and poll-record
-persistence are available for synthetic tests and an injected fetcher. A local
-processor CLI can bind feed or article handlers only with an explicit
-development or test environment and a loopback retriever origin. Production
-startup fails closed. Live polling depends on isolated retrieval and its
-network controls; the processor must not fetch internet URLs directly.
+persistence run through queue-specific retriever RPC. The local development
+profile uses a loopback retriever. The managed production profile requires an
+authenticated private RPC endpoint and an explicit database role. Live polling
+depends on deployment network controls and routes all URL fetches through the
+retriever.
 
 ## Feed and article retrieval foundation
 
@@ -44,9 +44,8 @@ these rules. A fixed feed-fetch API is available through
 `primary-signal-retriever --allow-local-fetch` on loopback when
 `PRIMARY_SIGNAL_ENVIRONMENT` is explicitly `development` or `test`. Its processor
 client uses a fixed configured origin with no ambient proxy or redirects and a
-bounded response. The feed handler can be bound for controlled integration
-tests; production processor startup fails closed, and the retriever command
-rejects production startup until deployment network controls are ready.
+bounded response. Controlled integration tests use fixture profiles. The
+managed production profile requires explicit authenticated configuration.
 DNS callers have a finite wait and a shared limit on simultaneous system
 lookups. The network egress controls described in
 [ADR 0007](adr/0007-ssrf-safe-retrieval-and-egress.md) remain required before
@@ -57,10 +56,9 @@ same address and redirect policy, extracts bounded plain text from HTML inside
 the database-free retriever, and returns content hashes and redirect history.
 Raw HTML is discarded there. An explicit, injectable article job handler now
 records fetch attempts and immutable extracted-text versions in PostgreSQL.
-Repeated content reuses the same version. Live article retrieval remains
-disabled until deployment egress controls and service readiness are verified.
-Source-disable serialization and the fixed-policy extracted-text cleanup have
-isolated PostgreSQL tests; their target-deployment checks remain separate.
+Repeated content reuses the same version. Live article retrieval depends on
+deployment egress and service readiness. Source pause and fixed-policy text
+cleanup have PostgreSQL tests and disposable rehearsal evidence.
 
 ## Fixed fixture RPC profile
 
@@ -75,8 +73,8 @@ variable and parsed application settings must select development or test.
 This reserved address is for a disposable namespace with matching fixture
 IPAM; it is not an operator's LAN address. A future runner must fail closed on
 subnet overlap and run these fixed-address fixtures sequentially. No RPC port
-should be published on the host. The existing local profile remains loopback
-only, and production startup remains disabled.
+should be published on the host. The local profile remains loopback-only. The
+managed production profile has its own opt-in and settings.
 
 This profile supplies wiring, not network enforcement. It does not attest that
 an egress policy exists, change the retrieval-target address policy, or permit
@@ -84,6 +82,23 @@ live polling before ADR 0007 controls are verified. In particular, accepting
 the fixed internal RPC origin does not make that address an allowed article
 or feed destination. Separate namespace enforcement and actual network probes
 remain required.
+
+## Managed production RPC
+
+Set `PRIMARY_SIGNAL_ENVIRONMENT=production` and select
+`--allow-managed-rpc` on each entrypoint. Use an exact private IPv4 listener
+and port on the retriever. Each processor uses the exact private HTTPS origin
+and configures `PRIMARY_SIGNAL_DATABASE_EXPECTED_ROLE` for its assigned login.
+
+The retriever reads `PRIMARY_SIGNAL_RETRIEVER_RPC_CLIENT_CA_FILE`,
+`PRIMARY_SIGNAL_RETRIEVER_RPC_CERT_FILE` and
+`PRIMARY_SIGNAL_RETRIEVER_RPC_KEY_FILE`. Each worker reads
+`PRIMARY_SIGNAL_PROCESSOR_RPC_CA_FILE`,
+`PRIMARY_SIGNAL_PROCESSOR_RPC_CERT_FILE` and
+`PRIMARY_SIGNAL_PROCESSOR_RPC_KEY_FILE`. Mount the files read-only and use an
+IP SAN for the exact retriever address. Issue a separate client key to each
+worker. The trusted deployment launcher verifies network policy before
+startup. See the [managed Docker rehearsal](isolated-retrieval.md#managed-profile-on-disposable-docker).
 
 ## Internal article inventory
 
@@ -137,9 +152,10 @@ An unavailable or incompatible retriever stops startup without consuming a job
 attempt. Once startup succeeds, ordinary job retries still handle later
 retriever failures.
 
-Readiness establishes API availability and compatibility. Deployment network
-isolation, source reachability and spare fetch capacity need separate checks.
-Production processor and retriever startup remain disabled.
+Readiness establishes API availability and compatibility. The managed profile
+also verifies TLS identity and checks the configured database login before work.
+Deployment network isolation, source reachability and spare fetch capacity
+need separate evidence.
 
 ## Abrupt worker recovery
 

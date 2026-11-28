@@ -183,4 +183,4 @@ produced a source-linked immutable content version and a body-derived
 full-text search hit. The runner recorded three feed attempts, three article
 attempts, three source checks, three search checks, zero failure counters and
 successful cleanup. This completes the isolated three-source inventory check.
-Production runtime and target deployment verification remain open.
+The [managed Docker rehearsal](isolated-retrieval.md#managed-profile-on-disposable-docker) records the subsequent local runtime verification.

@@ -5,6 +5,7 @@ import base64
 import binascii
 import json
 import re
+import ssl
 from time import monotonic
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -122,6 +123,7 @@ class RetrieverClient:
         *,
         transport: httpx.BaseTransport | None = None,
         readiness_transport: httpx.AsyncBaseTransport | None = None,
+        ssl_context: ssl.SSLContext | None = None,
     ) -> None:
         parsed = urlsplit(base_url)
         if (
@@ -135,11 +137,21 @@ class RetrieverClient:
             or base_url.rstrip("/") != f"{parsed.scheme}://{parsed.netloc}"
         ):
             raise ValueError("retriever base URL must be a fixed HTTP origin")
+        if ssl_context is not None and (
+            parsed.scheme != "https"
+            or not ssl_context.check_hostname
+            or ssl_context.verify_mode != ssl.CERT_REQUIRED
+            or transport is not None
+            or readiness_transport is not None
+        ):
+            raise ValueError("explicit retriever TLS requires verified HTTPS transports")
         self._base_url = base_url.rstrip("/")
         self._readiness_transport = readiness_transport
+        self._verify = ssl_context if ssl_context is not None else True
         self._client = httpx.Client(
             base_url=self._base_url,
             transport=transport,
+            verify=self._verify,
             trust_env=False,
             follow_redirects=False,
             timeout=httpx.Timeout(READ_TIMEOUT_SECONDS, connect=5.0),
@@ -188,6 +200,7 @@ class RetrieverClient:
                 httpx.AsyncClient(
                     base_url=self._base_url,
                     transport=self._readiness_transport,
+                    verify=self._verify,
                     trust_env=False,
                     follow_redirects=False,
                     timeout=httpx.Timeout(READY_IO_TIMEOUT_SECONDS),
@@ -226,7 +239,7 @@ class RetrieverClient:
                 return _decode_object(b"".join(chunks))
         except (TimeoutError, httpx.TimeoutException) as error:
             raise FeedFetchError("dependency_timeout") from error
-        except httpx.TransportError as error:
+        except (httpx.TransportError, ssl.SSLError) as error:
             raise FeedFetchError("dependency_unavailable") from error
 
     def fetch(self, target: FeedPollTarget) -> FeedFetchResult:
@@ -437,5 +450,5 @@ class RetrieverClient:
                 return payload
         except httpx.TimeoutException as error:
             raise FeedFetchError("dependency_timeout") from error
-        except httpx.TransportError as error:
+        except (httpx.TransportError, ssl.SSLError) as error:
             raise FeedFetchError("dependency_unavailable") from error

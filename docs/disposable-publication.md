@@ -67,12 +67,12 @@ On the development VM with PostgreSQL 18, GnuPG and the locked development
 environment installed, run the opt-in rehearsal.
 
 ```sh
-PRIMARY_SIGNAL_RUN_BACKUP_REHEARSAL=true uv run --locked --offline pytest -q \
-  tests/test_retention_cleanup_postgres.py::test_encrypted_backup_rehearsal
+uv run --locked --offline python -m scripts.rehearse_disposable_backup
 ```
 
-The rehearsal starts a fresh PostgreSQL cluster with a private Unix socket
-and synthetic capability roles. It pauses a due source through source
+The command checks for PostgreSQL 18 and GnuPG before starting. It invokes the
+fixed rehearsal with a clean environment. The test starts a fresh PostgreSQL
+cluster with a private Unix socket and synthetic capability roles. It pauses a due source through source
 control and proves the scheduler skips that source. It publishes and
 suppresses a fictional story, then takes encrypted logical backups before
 and after the retention batch. Authenticated archive decryption must
