@@ -115,7 +115,7 @@ class Story(StrictModel):
     split: Split
     article_ids: list[str] = Field(min_length=1)
     representative_article_id: str
-    primary_source_article_id: str
+    primary_source_article_id: str | None
     primary_source_reason: str = Field(min_length=1)
     primary_topic: Topic
     secondary_topics: list[Topic] = Field(max_length=2)
@@ -133,11 +133,13 @@ class Story(StrictModel):
         members = set(self.article_ids)
         if len(members) != len(self.article_ids):
             raise ValueError("duplicate article in story")
+        if self.representative_article_id not in members:
+            raise ValueError("representative article must belong to story")
         if (
-            self.representative_article_id not in members
-            or self.primary_source_article_id not in members
+            self.primary_source_article_id is not None
+            and self.primary_source_article_id not in members
         ):
-            raise ValueError("representative and primary source must belong to story")
+            raise ValueError("primary source must belong to story")
         if self.primary_topic in self.secondary_topics or len(set(self.secondary_topics)) != len(
             self.secondary_topics
         ):

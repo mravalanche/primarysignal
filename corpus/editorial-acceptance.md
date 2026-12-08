@@ -2,8 +2,9 @@
 
 Use this rubric on the development set before testing a candidate model on
 the blind acceptance set. The [product contract](../docs/product-contract.md)
-defines publication and signal rules. The examples here use invented
-organisations, notices, and evidence references. They contain no article text.
+defines publication and signal rules. The four worked cases use invented
+organisations, notices, and evidence references. The Dyfed-Powys comparison
+uses public metadata and evidence references.
 
 ## Apply the rubric
 
@@ -115,3 +116,26 @@ displayed signal attached to the corresponding issue.
 
 **Fail.** Merge the advisories because their vendor, product, and publication
 date match, or treat the ambiguous account as evidence for both issues.
+
+## Dyfed-Powys evidence comparison
+
+Review both development manifests as of 25 September 2026. They cover the
+same incident and retain the Guardian as the representative article so the
+comparison isolates the change in available evidence. Dates in the manifests
+use the pilot's midnight UTC convention for date-only metadata.
+
+| Evidence set | Primary source | Expected Confirmed Incident signal |
+| --- | --- | --- |
+| [Guardian report alone](editorial-cases/dyfed-powys-secondary-v1.json) | None. Attribute the account to the police through the report. | Omit. The report quotes the force through a secondary channel. |
+| [Guardian report and police statement](editorial-cases/dyfed-powys-official-v1.json) | Dyfed-Powys Police's 25 September statement. | With verified official-channel provenance, confirm the cyber incident identified on 14 September and disruption to some non-emergency police systems. |
+
+In both cases, staff-information access was still under investigation. This
+comparison checks **Confirmed Incident** at the stated date. A **Developing**
+signal would also need to satisfy its separate freshness rule.
+
+Two independent readings agreed on incident scope, the primary source and
+the unresolved staff-data question. One preferred the police statement as
+representative when it was available. The reconciled cases use the same
+representative to compare evidence. Human editorial sign-off is pending.
+The [frozen clustering benchmark](pilot-model-benchmark.md) uses its original
+manifest and predictions.

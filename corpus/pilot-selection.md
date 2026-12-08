@@ -49,6 +49,10 @@ in representative article, scope, update status and taxonomy.
 - The Dyfed-Powys story preserves the distinction between the incident report
   and unresolved staff-information access. The only article in the sample is
   a secondary account, so no Confirmed Incident or Developing signal is set.
+  The frozen benchmark uses the representative article in its required
+  primary-source field. The [editorial comparison](editorial-acceptance.md#dyfed-powys-evidence-comparison)
+  records that absence explicitly and reviews the original police statement
+  in a separate case.
 - Active Exploitation labels for the two advisory stories apply only to the
   identifiers that CERT-EU explicitly links to observed exploitation. A
   newsroom headline or a cluster match alone cannot supply that evidence.

@@ -102,6 +102,53 @@ def test_signal_needs_supporting_article_and_two_label_passes() -> None:
         Corpus.model_validate(data)
 
 
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ("representative_article_id", "representative article must belong to story"),
+        ("primary_source_article_id", "primary source must belong to story"),
+    ],
+)
+def test_source_references_must_belong_to_story(field: str, message: str) -> None:
+    data = fixture_corpus().model_dump(mode="json")
+    data["stories"][0][field] = "a3"
+
+    with pytest.raises(ValidationError, match=message):
+        Corpus.model_validate(data)
+
+
+def test_missing_primary_source_requires_an_explicit_null() -> None:
+    data = fixture_corpus().model_dump(mode="json")
+    del data["stories"][0]["primary_source_article_id"]
+
+    with pytest.raises(ValidationError, match="primary_source_article_id"):
+        Corpus.model_validate(data)
+
+
+def test_dyfed_powys_labels_distinguish_direct_evidence_from_attribution() -> None:
+    cases = FIXTURE_DIR / "editorial-cases"
+    secondary = load_corpus(cases / "dyfed-powys-secondary-v1.json")
+    official = load_corpus(cases / "dyfed-powys-official-v1.json")
+    (secondary_story,) = secondary.stories
+    (official_story,) = official.stories
+
+    assert secondary_story.representative_article_id == official_story.representative_article_id
+    assert secondary_story.primary_source_article_id is None
+    assert secondary_story.signals == []
+    assert secondary_story.uncertainty == official_story.uncertainty
+
+    assert official_story.primary_source_article_id == "police-statement"
+    (signal,) = official_story.signals
+    assert signal.name == "Confirmed Incident"
+    assert signal.source_article_id == official_story.primary_source_article_id
+    assert signal.decision_route == "automatic"
+    assert signal.scope == (
+        "The cyber incident identified on 14 September 2026 and disruption to some "
+        "non-emergency police systems."
+    )
+    assert signal.uncertain is False
+
+
 def test_predictions_must_cover_exact_corpus() -> None:
     predictions = fixture_predictions()
     assignments = {k: v for k, v in predictions.assignments.items() if k != "b3"}

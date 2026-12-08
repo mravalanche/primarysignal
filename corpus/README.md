@@ -18,6 +18,8 @@ the two independent agent label passes, how disagreements were resolved, and
 what human review still needs to cover. Keep those stories in development.
 Use the [editorial acceptance rubric](editorial-acceptance.md) to check source
 primacy, synthesis, taxonomy, and evidence-backed signals alongside clustering.
+Its [Dyfed-Powys evidence comparison](editorial-acceptance.md#dyfed-powys-evidence-comparison)
+has separate labelled manifests for editorial review.
 
 ## Labelling guide
 
@@ -35,9 +37,12 @@ resolve disagreements with a recorded editorial note. Keep ambiguous pairs in
 `non_merges` for similar developments that must stay separate, especially
 distinct CVEs, corrections, and evolving incidents.
 
-Each story label names its representative article, primary source, and why that
-source is primary. It also records a primary topic, up to two secondary topics,
-story type, typed entities, UK relevance, material updates, and uncertainty.
+Each story label names a representative article. Set `primary_source_article_id`
+to an article in the same story when it qualifies as primary evidence. Use
+explicit `null` when the evidence set has no primary article, and explain the
+choice in `primary_source_reason`. The label also records a primary topic, up to
+two secondary topics, story type, typed entities, UK relevance, material updates,
+and uncertainty.
 A public signal must name a supporting
 article, a short evidence reference or public artefact, its scope, and either
 the deterministic or editor decision route. An uncertain proposed signal is

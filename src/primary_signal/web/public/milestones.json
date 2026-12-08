@@ -1,6 +1,6 @@
 {
-  "reviewed_on": "2026-11-28",
-  "reviewed_against": "M3 completed on the approved local Docker rehearsal after the earlier three-source live proof. Managed mutual TLS, worker policy and restart, restricted retention, and same-host encrypted bind restore passed.",
+  "reviewed_on": "2026-12-08",
+  "reviewed_against": "M4 pilot review verified explicit missing primary sources, two incident evidence cases and replay of the frozen development benchmark.",
   "method": "Each percentage is completed exit checks divided by all listed exit checks. A check is complete only when its stated evidence exists.",
   "milestones": [
     {
@@ -42,10 +42,10 @@
     {
       "id": "M4",
       "title": "Model evaluation and editorial enrichment",
-      "next": "Wait for ingested data, then label a reference corpus and compare models.",
+      "next": "Review the pilot labels, then expand the source-balanced reference corpus and freeze its blind acceptance split before model tuning.",
       "checks": [
-        {"title": "Representative reference corpus has independent labels", "done": false, "evidence": "Pending"},
-        {"title": "Candidate models are measured on the corpus", "done": false, "evidence": "Pending"},
+        {"title": "Representative reference corpus has independent labels", "done": false, "evidence": "The 15-article development pilot and the two Dyfed-Powys evidence cases have independent label passes. Editorial sign-off, the full corpus and the blind split remain pending."},
+        {"title": "Candidate models are measured on the corpus", "done": false, "evidence": "The title baseline and two saved model runs replay on the development pilot. Both models fall below the 90% cluster precision gate. Full-corpus evaluation remains pending."},
         {"title": "Validated synthesis, classification and clustering are versioned", "done": false, "evidence": "Pending"},
         {"title": "Ranking, evidence signals and briefings pass editorial gates", "done": false, "evidence": "Pending"}
       ]
