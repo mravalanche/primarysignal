@@ -12,6 +12,15 @@ The [second candidate batch](candidate-batch2-2026-10.json) adds another 15
 verified public references, including three accounts of the same F5 advisory.
 These remain availability candidates, not selected or labelled corpus articles.
 
+The [M4 development pilot](pilot-v1.json) selects 15 of those references across
+13 stories. The [selection and reconciliation notes](pilot-selection.md) record
+the two independent agent label passes, how disagreements were resolved, and
+what human review still needs to cover. Keep those stories in development.
+Use the [editorial acceptance rubric](editorial-acceptance.md) to check source
+primacy, synthesis, taxonomy, and evidence-backed signals alongside clustering.
+Its [Dyfed-Powys evidence comparison](editorial-acceptance.md#dyfed-powys-evidence-comparison)
+has separate labelled manifests for editorial review.
+
 ## Labelling guide
 
 Follow the selection method in [the product contract](../docs/product-contract.md#reference-corpus).
@@ -28,9 +37,12 @@ resolve disagreements with a recorded editorial note. Keep ambiguous pairs in
 `non_merges` for similar developments that must stay separate, especially
 distinct CVEs, corrections, and evolving incidents.
 
-Each story label names its representative article, primary source, and why that
-source is primary. It also records a primary topic, up to two secondary topics,
-story type, typed entities, UK relevance, material updates, and uncertainty.
+Each story label names a representative article. Set `primary_source_article_id`
+to an article in the same story when it qualifies as primary evidence. Use
+explicit `null` when the evidence set has no primary article, and explain the
+choice in `primary_source_reason`. The label also records a primary topic, up to
+two secondary topics, story type, typed entities, UK relevance, material updates,
+and uncertainty.
 A public signal must name a supporting
 article, a short evidence reference or public artefact, its scope, and either
 the deterministic or editor decision route. An uncertain proposed signal is
@@ -40,6 +52,18 @@ recorded with `uncertain: true` and is not an expected public signal.
 checks both files and prints pairwise cluster precision and recall by split.
 False joins, including explicit non-merges, are listed individually. Precision
 is the priority: merging distinct stories can publish misleading claims.
+
+Run the development comparison with the deterministic title baseline:
+
+```sh
+uv run --locked --offline python -m scripts.compare_corpus corpus/pilot-v1.json
+```
+
+Use `--write-input` to export development metadata without editorial labels.
+Use `--candidate NAME=FILE` for each candidate's development predictions. The
+report records corpus and prediction digests, false joins, and local scoring
+time separately from model inference. See the [Docker model benchmark](pilot-model-benchmark.md)
+for the first comparison and how to reproduce it.
 
 The real acceptance set must be held out from tuning. This repository's
 synthetic blind split only tests the evaluator; it does not measure product

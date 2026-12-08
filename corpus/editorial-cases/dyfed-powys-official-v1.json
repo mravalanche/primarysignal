@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "corpus_id": "editorial-dyfed-powys-official-v1",
+  "revision_note": "Editorial comparison with a direct statement from the affected force.",
+  "selection": {
+    "kind": "public_pilot",
+    "window_start": "2026-07-20",
+    "window_end": "2026-10-04",
+    "random_seed": 20261009,
+    "frozen": true
+  },
+  "articles": [
+    {
+      "id": "B15",
+      "split": "development",
+      "url": "https://www.theguardian.com/uk-news/2026/sep/25/cyber-attack-dyfed-powys-police-may-accessed-staff-information",
+      "publisher": "The Guardian",
+      "ownership_group": "Guardian Media Group",
+      "source_category": "general_newsroom",
+      "published_at": "2026-09-25T00:00:00Z",
+      "title": "Cyber-attack on Dyfed-Powys police ‘may have accessed staff information’"
+    },
+    {
+      "id": "police-statement",
+      "split": "development",
+      "url": "https://www.dyfed-powys.police.uk/news/dyfed-powys/news/2026/september-2026/statement/",
+      "publisher": "Dyfed-Powys Police",
+      "ownership_group": "Dyfed-Powys Police",
+      "source_category": "affected_organisation_statement",
+      "published_at": "2026-09-25T00:00:00Z",
+      "title": "Statement from Dyfed-Powys Police regarding the 14th September 2026 cyber incident."
+    }
+  ],
+  "stories": [
+    {
+      "id": "dyfed-powys-report",
+      "split": "development",
+      "article_ids": [
+        "B15",
+        "police-statement"
+      ],
+      "representative_article_id": "B15",
+      "primary_source_article_id": "police-statement",
+      "primary_source_reason": "Dyfed-Powys Police directly confirms an incident affecting its own systems and states the limits of what was known.",
+      "primary_topic": "Threat Activity & Incidents",
+      "secondary_topics": [],
+      "story_type": "Incident",
+      "entities": [
+        {
+          "kind": "organisation",
+          "name": "Dyfed-Powys Police"
+        },
+        {
+          "kind": "sector",
+          "name": "Policing"
+        }
+      ],
+      "signals": [
+        {
+          "name": "Confirmed Incident",
+          "source_article_id": "police-statement",
+          "evidence_ref": "Dyfed-Powys Police statement of 25 September 2026, opening paragraph.",
+          "scope": "The cyber incident identified on 14 September 2026 and disruption to some non-emergency police systems.",
+          "decision_route": "automatic",
+          "uncertain": false
+        }
+      ],
+      "uk_relevance": {
+        "applies": true,
+        "reason": "The affected force serves an area of Wales."
+      },
+      "material_updates": [],
+      "uncertainty": "As reported on 25 September 2026, the force was still investigating whether staff information had been accessed or compromised.",
+      "label_passes": [
+        "first",
+        "second"
+      ],
+      "adjudication_note": "Both passes identified the police as primary and agreed on the incident scope. The Guardian remains representative so the cases isolate the change in available evidence."
+    }
+  ],
+  "non_merges": [],
+  "uncertain_pairs": []
+}
